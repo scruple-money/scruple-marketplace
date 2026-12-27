@@ -38,11 +38,11 @@ jobs:
       - name: Audit runtime dependencies
         run: npm audit --omit=dev --audit-level=high
 
-      - name: Typecheck all workspaces
-        run: npm run typecheck
-
       - name: Build all workspaces (shared, relay, blossom, server, client)
         run: npm run build
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
 
       - name: Verify @scruple-marketplace/shared root barrel is browser-safe
         run: |

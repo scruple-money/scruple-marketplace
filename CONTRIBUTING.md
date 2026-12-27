@@ -58,11 +58,11 @@ Run the exact checks enforced by GitHub Actions CI before pushing your branch:
 # 1. Runtime dependency security audit
 npm audit --omit=dev --audit-level=high
 
-# 2. Strict TypeScript typechecking across all 5 workspaces
-npm run typecheck
-
-# 3. Full backend + client production build
+# 2. Full backend + client production build
 npm run build
+
+# 3. Strict TypeScript typechecking across all 5 workspaces
+npm run typecheck
 
 # 4. Full unit & integration test suites across all 5 workspaces
 npm test
