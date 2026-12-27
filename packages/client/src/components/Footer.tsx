@@ -31,7 +31,7 @@ export const Footer: React.FC<FooterProps> = ({ onNavigate }) => {
           <div>
             <div className="footer-title">Scruple Marketplace</div>
             <div className="footer-meta">
-              NON-CUSTODIAL NOSTR COMMERCE · L1 XSL (℈) &amp; SIP-0002 ECASH · NIP-59 ENCRYPTED ORDERS · ZERO ESCROW
+              PEER-TO-PEER SCRUPLE MARKETPLACE · INSTANT SCRUPLE ECASH (℈) PAYMENTS · PRIVATE ENCRYPTED CHECKOUT
             </div>
           </div>
         </div>

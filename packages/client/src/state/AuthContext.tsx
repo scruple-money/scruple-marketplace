@@ -145,7 +145,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         const msg =
           err instanceof Error
             ? err.message
-            : 'Failed to verify Nostr HTTP session (NIP-98).';
+            : 'Failed to verify account session.';
         setSessionError(msg);
         return null;
       } finally {
@@ -275,7 +275,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setConnecting(true);
     setError(null);
     setBunkerAuthUrl(null);
-    setStatusMessage('Requesting public key from NIP-07 extension…');
+    setStatusMessage('Connecting to browser extension…');
     try {
       const next = new Nip07Signer();
       const pk = await next.getPublicKey();
@@ -283,7 +283,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await activateSigner(next, pk);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to connect NIP-07 extension.');
+      setError(err instanceof Error ? err.message : 'Failed to connect browser extension.');
       setStatusMessage(null);
       return false;
     } finally {
@@ -296,7 +296,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       setConnecting(true);
       setError(null);
       setBunkerAuthUrl(null);
-      setStatusMessage('Connecting to remote NIP-46 bunker signer…');
+      setStatusMessage('Connecting to remote signer…');
       try {
         const next = await Nip46BunkerSigner.connect({
           bunkerUri: uri,
@@ -308,7 +308,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await activateSigner(next, pk);
         return true;
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to connect remote bunker signer.');
+        setError(err instanceof Error ? err.message : 'Failed to connect remote signer.');
         setStatusMessage(null);
         return false;
       } finally {
@@ -322,7 +322,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setConnecting(true);
     setError(null);
     setBunkerAuthUrl(null);
-    setStatusMessage('Generating local session keypair…');
+    setStatusMessage('Creating quick account…');
     try {
       const next = LocalKeySigner.generate();
       const pk = await next.getPublicKey();
@@ -334,7 +334,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       await activateSigner(next, pk);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to create local session keypair.');
+      setError(err instanceof Error ? err.message : 'Failed to create quick account.');
       setStatusMessage(null);
       return false;
     } finally {

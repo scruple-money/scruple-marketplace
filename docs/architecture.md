@@ -1,8 +1,8 @@
 # Scruple Marketplace — Architecture & Frozen Contracts
 
 **Domain:** `marketplace.scruple.money`  
-**Currency:** Scruple (`XSL` / `℈`, atomic unit: `grains`, `1 XSL = 100,000,000 grains`, L1 dust floor `5,000 grains`)  
-**Payment Rails:** Non-custodial Scruple Layer 1 (`xsl-l1`, BIP-350 Bech32m `xsl1p...`/`txsl1p...`/`dxsl1p...`) and SIP-0002 Post-Quantum Federated eCash (`xsl-ecash`, `scashA...` bearer tokens, default mainnet mint `https://scruple.grownostr.org`).  
+**Currency:** Scruple (`XSL` / `℈`, atomic unit: `grains`, `1 XSL = 100,000,000 grains`)  
+**Payment Rail:** Non-custodial SIP-0002 Post-Quantum Federated eCash (`xsl-ecash` ONLY, unconditional `scashA...` bearer tokens, default mainnet mint `https://scruple.grownostr.org`). Layer 1 (`xsl-l1`) listings, stalls, and order steps are rejected at both the shared validation layer and the relay write gate.  
 **Design Identity:** Follows the flagship `scruple.money` archival parchment editorial aesthetic (warm paper `#f3efe4`/`#faf7ef`, deep ink `#17140d`, terracotta rust `#a83a1e`, olive `#59613f`, gold `#a8863a`, 0px border radius, hairline borders, `Instrument Serif` + `Newsreader` + `JetBrains Mono` + `Noto Serif Display` for `℈`).
 
 This document defines the **frozen contracts** shared across all packages and parallel implementation streams (`relay-blossom`, `server-ops`, `client-foundation`, `ui-marketplace`, `ui-commerce`).
@@ -189,9 +189,8 @@ Validates a Scruple Bech32m/legacy address via `validateScrupleAddress()` and op
 - `summary`: short tagline (<= 240 chars)
 - `banner`, `avatar`: Blossom `/media/...` or `https://` image URLs
 - `location`, `shipping_origin`, `shipping_policy`, `return_policy`, `response_time`, `website`
-- `rail`: repeatable `"xsl-l1"` / `"xsl-ecash"`
-- `xsl_address`: optional default Scruple L1 Bech32m/legacy receive address
-- `ecash_mint`: repeatable preferred SIP-0002 mint URL(s)
+- `rail`: `"xsl-ecash"` only (non-eCash rails including `"xsl-l1"` are rejected by the relay with `invalid: Scruple Marketplace accepts eCash (xsl-ecash) only`)
+- `ecash_mint`: repeatable preferred SIP-0002 mint URL(s) (`https://...`)
 - `content`: Markdown storefront description (parser also supports NIP-15 JSON fallback)
 
 ### 5.2 Marketplace Listing (`kind: 30402`, NIP-99 Compatible)
@@ -200,12 +199,12 @@ Validates a Scruple Bech32m/legacy address via `validateScrupleAddress()` and op
 - `summary`: concise summary (<= 280 chars)
 - `published_at`: unix timestamp (seconds)
 - `type`: `"physical" | "digital" | "service"`
-- `category`: one of 12 `MARKETPLACE_CATEGORIES` slugs:
-  - Physical (`group: 'physical'`): `hardware-electronics`, `apparel-merch`, `art-collectibles`, `books-print`, `home-goods`, `physical-other`
-  - Digital & Services (`group: 'digital-service'`): `code-review-audit`, `web-app-builds`, `design-media`, `consulting-ops`, `digital-downloads`, `service-other`
+- `category`: one of 30 `MARKETPLACE_CATEGORIES` slugs (15 physical + 15 digital/service; all 12 legacy slugs preserved):
+  - Physical (`group: 'physical'`): `hardware-electronics`, `apparel-merch`, `art-collectibles`, `books-print`, `home-goods`, `food-coffee-tea`, `health-wellness`, `outdoors-sports`, `tools-diy`, `music-audio`, `games-toys`, `jewelry-watches`, `crafts-handmade`, `automotive-parts`, `physical-other`
+  - Digital & Services (`group: 'digital-service'`): `code-review-audit`, `web-app-builds`, `ai-automation`, `design-media`, `writing-editing`, `marketing-growth`, `consulting-ops`, `tutoring-coaching`, `audio-music-production`, `data-research`, `business-finance`, `gaming-digital`, `software-templates`, `digital-downloads`, `service-other`
 - `price`: `["price", "<decimalXsl>", "XSL"]` (NIP-99 interop)
 - `price_grains`: `["price_grains", "<exactIntegerGrains>"]` (authoritative exact integer grains!)
-- `rail`: repeatable `"xsl-l1"` and/or `"xsl-ecash"`
+- `rail`: `"xsl-ecash"` only (relay rejects `["rail", "xsl-l1"]` or any non-eCash rail)
 - `status`: `"active" | "paused" | "sold"`
 - `stock`: non-negative integer (omit for unlimited digital/service)
 - `condition`: `"new" | "like-new" | "used" | "handmade"` (physical goods)
@@ -214,8 +213,7 @@ Validates a Scruple Bech32m/legacy address via `validateScrupleAddress()` and op
 - `shipping`: repeatable `["shipping", zoneId, name, priceGrains, "region1,region2", eta]`
 - `deliverable`: repeatable deliverable line (digital/services)
 - `spec`: repeatable `["spec", label, value]`
-- `xsl_address`: optional Scruple L1 address override
-- `ecash_mint`: repeatable preferred mint URL override
+- `ecash_mint`: repeatable preferred mint URL override (`https://...`)
 - `t`: repeatable lowercase search tag (max 20)
 - `content`: Markdown full listing description
 
@@ -236,7 +234,7 @@ An order is counted as **mutually verified** by `computeVerifiedOrderSet()` ONLY
 - Self-reviews (`review.pubkey === review.merchantPubkey`) are strictly excluded by `computeMerchantReputation()` and `computeListingReputation()`.
 
 ### 5.5 Private Encrypted Order Protocol (`kind: 1420` inside NIP-59 `kind: 1059`)
-All sensitive commerce details — shipping addresses, project briefs, Scruple payment addresses, L1 txids, SIP-0002 `scashA...` bearer tokens, tracking numbers, and private negotiation notes — travel **exclusively** inside NIP-59 gift-wrapped `kind: 1420` rumors sent to **both** the counterparty AND a self-copy wrapped to the sender's own pubkey so the sender's order timeline hydrates seamlessly across devices.
+All sensitive commerce details — shipping addresses, project briefs, preferred eCash mint URLs, SIP-0002 `scashA...` bearer tokens, tracking numbers, and private negotiation notes — travel **exclusively** inside NIP-59 gift-wrapped `kind: 1420` rumors sent to **both** the counterparty AND a self-copy wrapped to the sender's own pubkey so the sender's order timeline hydrates seamlessly across devices. All order steps strictly enforce `rail: "xsl-ecash"`, and `payment_sent` requires an unconditional bearer `scashA...` token passing `validateBearerScashToken()`.
 
 Order step types (`OrderStepPayload`) and deterministic transitions (`reduceOrderTimeline`):
 ```text

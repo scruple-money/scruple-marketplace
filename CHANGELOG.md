@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- **Expanded 30-Category Marketplace Taxonomy (`@scruple-marketplace/shared`, `scripts/seed-dev.ts`)**:
+  - Expanded `MARKETPLACE_CATEGORIES` from 12 to 30 well-organized categories (15 physical goods + 15 digital products & services) while preserving full backward compatibility for all 12 original slugs.
+  - Updated the deterministic dev seeder (`scripts/seed-dev.ts`) to showcase 14 distinct categories across 12 approved and 2 pending listings with 100% jargon-free consumer copy.
+- **eCash-Only Settlement Enforcement (`@scruple-marketplace/shared`, `@scruple-marketplace/relay`, `@scruple-marketplace/server`)**:
+  - Enforced `SCRUPLE_RAILS = ['xsl-ecash']` exclusively across stall/listing validation, event parsers (rejecting L1-only events), and private order step validation (requiring `rail: 'xsl-ecash'` and unconditional bearer `scashA…` tokens validated via `validateBearerScashToken`).
+  - Added relay write-gate enforcement rejecting any `kind: 30402` listing or `kind: 30017` stall containing `["rail", "xsl-l1"]` or any non-eCash rail (`invalid: Scruple Marketplace accepts eCash (xsl-ecash) only`).
+  - Updated server SEO metadata (`og-meta.ts`) and NIP-11 relay descriptions to clean, jargon-free Scruple eCash copy.
+
 ## [0.1.0] - 2026-12-27
 
 ### Added

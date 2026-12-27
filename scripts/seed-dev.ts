@@ -25,7 +25,6 @@ import {
   buildReviewReplyTemplate,
   buildReviewTemplate,
   buildStallTemplate,
-  formatAddressBech32m,
   isAddressableKind,
   isReplaceableKind,
   listingAddressTag,
@@ -349,14 +348,15 @@ class PixelCanvas {
 type ArtworkMotif =
   | 'code-review'
   | 'website-build'
-  | 'mobile-mvp'
-  | 'security-audit'
+  | 'design-kit'
+  | 'software-kit'
   | 'mining-frame'
   | 'cold-signer'
   | 'coin-medallion'
   | 'linen-cap'
   | 'whitepaper-book'
   | 'brass-weights'
+  | 'coffee-bag'
   | 'federation-ops'
   | 'relay-package';
 
@@ -469,47 +469,52 @@ function renderEditorialPlatePng(opts: {
       break;
     }
 
-    case 'mobile-mvp': {
-      // Two offset architectural phone wireframes
-      for (const [dx, dy, primary] of [
-        [-92, 10, false],
-        [44, -10, true],
-      ] as const) {
-        const px = cx + dx - 68;
-        const py = cy + dy - 102;
-        c.fillRect(px + 6, py + 6, 136, 204, PALETTE.grid);
-        c.fillRect(px, py, 136, 204, primary ? PALETTE.paper : PALETTE.cream);
-        c.strokeRect(px, py, 136, 204, PALETTE.ink, 2);
-        c.fillRect(px + 48, py + 8, 40, 4, PALETTE.inkMuted);
-        c.fillRect(px + 14, py + 24, 108, 46, primary ? opts.softTint : PALETTE.oliveSoft);
-        c.strokeRect(px + 14, py + 24, 108, 46, primary ? opts.accent : PALETTE.olive, 1);
-        if (primary) {
-          c.drawScrupleGlyph(px + 68, py + 47, 24, opts.accent);
-        }
-        for (let r = 0; r < 4; r += 1) {
-          c.fillRect(px + 14, py + 84 + r * 26, 108, 18, PALETTE.cream);
-          c.strokeRect(px + 14, py + 84 + r * 26, 108, 18, PALETTE.borderMuted, 1);
-          c.fillRect(px + 22, py + 90 + r * 26, 56 + (r % 2) * 20, 6, PALETTE.ink);
-        }
-      }
+    case 'design-kit': {
+      // Archival brand identity board: color swatches, grid marks, and editorial type specimen
+      c.fillRect(boxX + 54, boxY + 34, 472, 228, PALETTE.paper);
+      c.strokeRect(boxX + 54, boxY + 34, 472, 228, PALETTE.ink, 2);
+      // Left emblem badge
+      c.fillRect(boxX + 74, boxY + 54, 168, 188, PALETTE.cream);
+      c.strokeRect(boxX + 74, boxY + 54, 168, 188, PALETTE.ink, 2);
+      c.fillCircle(boxX + 158, boxY + 132, 54, opts.accent);
+      c.strokeCircle(boxX + 158, boxY + 132, 54, PALETTE.ink, 2);
+      c.drawScrupleGlyph(boxX + 158, boxY + 132, 56, PALETTE.white);
+      c.drawTextCentered('BRAND SPEC', boxX + 158, boxY + 206, 2, PALETTE.ink, 1);
+      // Right swatch strip + typography scale bars
+      const swatches: RGB[] = [PALETTE.rust, PALETTE.olive, PALETTE.gold, PALETTE.sage, PALETTE.ink];
+      swatches.forEach((sw, idx) => {
+        const sx = boxX + 264 + idx * 48;
+        c.fillRect(sx, boxY + 54, 38, 64, sw);
+        c.strokeRect(sx, boxY + 54, 38, 64, PALETTE.ink, 1);
+      });
+      c.fillRect(boxX + 264, boxY + 134, 240, 108, PALETTE.cream);
+      c.strokeRect(boxX + 264, boxY + 134, 240, 108, PALETTE.borderMuted, 1);
+      c.drawText('AA BB CC', boxX + 282, boxY + 152, 3, PALETTE.ink, 2);
+      c.fillRect(boxX + 282, boxY + 188, 186, 8, opts.accent);
+      c.fillRect(boxX + 282, boxY + 206, 146, 6, PALETTE.inkMuted);
+      c.fillRect(boxX + 282, boxY + 220, 168, 6, PALETTE.borderMuted);
       break;
     }
 
-    case 'security-audit': {
-      // Layered concentric architectural security shield & lattice
-      c.strokeCircle(cx, cy, 110, PALETTE.grid, 2);
-      c.strokeCircle(cx, cy, 86, opts.accent, 2);
-      c.fillRect(cx - 56, cy - 68, 112, 128, opts.softTint);
-      c.strokeRect(cx - 56, cy - 68, 112, 128, PALETTE.ink, 2);
-      // Diagonal ledger hatch
-      for (let i = -40; i <= 40; i += 20) {
-        c.drawLine(cx - 54, cy + i, cx + 54, cy + i - 24, PALETTE.borderMuted, 1);
+    case 'software-kit': {
+      // Modular storefront & CLI starter kit schematic
+      c.fillRect(boxX + 56, boxY + 34, 468, 228, PALETTE.ink);
+      c.strokeRect(boxX + 56, boxY + 34, 468, 228, PALETTE.gold, 2);
+      c.fillRect(boxX + 68, boxY + 46, 444, 28, PALETTE.paper);
+      c.drawText('STARTER KIT // TS + ECASH', boxX + 82, boxY + 54, 2, PALETTE.ink, 1);
+      const modules = [
+        { x: boxX + 74, y: boxY + 92, label: 'CATALOG' },
+        { x: boxX + 226, y: boxY + 92, label: 'CHECKOUT' },
+        { x: boxX + 378, y: boxY + 92, label: 'CLI SDK' },
+      ];
+      for (const mod of modules) {
+        c.fillRect(mod.x, mod.y, 130, 74, PALETTE.cream);
+        c.strokeRect(mod.x, mod.y, 130, 74, opts.accent, 2);
+        c.drawTextCentered(mod.label, mod.x + 65, mod.y + 30, 2, PALETTE.ink, 1);
       }
-      // Lock core
-      c.strokeCircle(cx, cy - 16, 24, PALETTE.ink, 4);
-      c.fillRect(cx - 32, cy - 8, 64, 52, PALETTE.ink);
-      c.fillCircle(cx, cy + 12, 8, PALETTE.gold);
-      c.fillRect(cx - 3, cy + 16, 6, 16, PALETTE.gold);
+      c.fillRect(boxX + 74, boxY + 184, 434, 62, PALETTE.sageDark);
+      c.strokeRect(boxX + 74, boxY + 184, 434, 62, PALETTE.paper, 2);
+      c.drawTextCentered('INSTANT ECASH READY', cx, boxY + 206, 3, PALETTE.white, 1);
       break;
     }
 
@@ -577,7 +582,7 @@ function renderEditorialPlatePng(opts: {
           }
         }
       }
-      c.drawText('SQI', sx + 114, sy + 44, 2, opts.accent, 1);
+      c.drawText('XSL', sx + 114, sy + 44, 2, opts.accent, 1);
       c.drawText('AIR', sx + 114, sy + 68, 2, PALETTE.ink, 1);
       c.drawText('GAP', sx + 114, sy + 92, 2, PALETTE.ink, 1);
       // 3x3 tactile metal keypad
@@ -698,8 +703,29 @@ function renderEditorialPlatePng(opts: {
       break;
     }
 
+    case 'coffee-bag': {
+      // Kraft roaster coffee bag with archival stamp label
+      const bx = cx - 96;
+      const by = cy - 114;
+      c.fillRect(bx + 10, by + 10, 192, 228, PALETTE.grid);
+      c.fillRect(bx, by, 192, 228, PALETTE.goldSoft);
+      c.strokeRect(bx, by, 192, 228, PALETTE.ink, 3);
+      // Folded tin-tie top band
+      c.fillRect(bx, by, 192, 34, PALETTE.ink);
+      c.fillRect(bx + 24, by + 14, 144, 6, PALETTE.gold);
+      // Roastery emblem label
+      c.fillRect(bx + 20, by + 50, 152, 152, PALETTE.cream);
+      c.strokeRect(bx + 20, by + 50, 152, 152, PALETTE.ink, 2);
+      c.fillCircle(cx, by + 106, 36, opts.accent);
+      c.strokeCircle(cx, by + 106, 36, PALETTE.ink, 2);
+      c.drawScrupleGlyph(cx, by + 106, 38, PALETTE.white);
+      c.drawTextCentered('SINGLE ORIGIN', cx, by + 158, 2, PALETTE.ink, 1);
+      c.drawTextCentered('1 LB ROAST', cx, by + 180, 2, PALETTE.inkMuted, 1);
+      break;
+    }
+
     case 'federation-ops': {
-      // 5-Guardian SIP-0002 Federation Mesh
+      // 5-Guardian Federated eCash Mesh
       const radius = 92;
       const nodes: Array<[number, number]> = [];
       for (let i = 0; i < 5; i += 1) {
@@ -737,7 +763,7 @@ function renderEditorialPlatePng(opts: {
         const by = cy + 44 + b * 24;
         c.fillRect(cx - 120, by, 240, 18, b === 0 ? opts.softTint : PALETTE.paper);
         c.strokeRect(cx - 120, by, 240, 18, PALETTE.ink, 2);
-        const label = b === 0 ? 'NIP-42 + 59 RELAY' : b === 1 ? 'SQLITE FTS5 INDEX' : 'BLOSSOM /MEDIA';
+        const label = b === 0 ? 'NOSTR RELAY STACK' : b === 1 ? 'FAST SEARCH INDEX' : 'MEDIA HOSTING';
         c.drawTextCentered(label, cx, by + 3, 2, PALETTE.ink, 1);
       }
       break;
@@ -822,36 +848,28 @@ function renderMerchantBannerPng(
   const maxTagChars = Math.floor(maxTextW / ((5 + 1) * 2));
   const safeTagline = truncateWordBoundary(tagline, maxTagChars);
   c.drawText(safeTagline, textX, 122, 2, PALETTE.inkMuted, 1);
-  c.drawText('NON-CUSTODIAL SCRUPLE L1 + SIP-0002 ECASH', textX, 158, 2, accent, 1);
+  c.drawText('INSTANT PRIVATE SCRUPLE ECASH', textX, 158, 2, accent, 1);
 
   c.addSubtlePaperGrain(seed);
   return c.toPngBuffer();
 }
 
 // ---------------------------------------------------------------------------
-// Deterministic Key & Address Derivation (TEST KEYS ONLY — NEVER FOR MAINNET FUNDS)
+// Deterministic Key Derivation (TEST KEYS ONLY — NEVER FOR MAINNET FUNDS)
 // ---------------------------------------------------------------------------
 
 interface SeedIdentity {
   label: string;
   secretKey: Uint8Array;
   pubkey: string;
-  xslAddress: string;
 }
 
-function deriveSeedIdentity(label: string, network: ScrupleNetwork): SeedIdentity {
+function deriveSeedIdentity(label: string): SeedIdentity {
   const secretKey = new Uint8Array(
     createHash('sha256').update(`scruple-marketplace-seed-v1:key:${label}`).digest(),
   );
   const pubkey = getPublicKey(secretKey);
-  const addrHash = createHash('sha256')
-    .update(`scruple-marketplace-seed-v1:addr:${label}`)
-    .digest('hex');
-  const xslAddress = formatAddressBech32m(network, 1, addrHash);
-  if (!xslAddress) {
-    throw new Error(`Failed to format Bech32m address for ${label} on ${network}`);
-  }
-  return { label, secretKey, pubkey, xslAddress };
+  return { label, secretKey, pubkey };
 }
 
 function signTemplate(secretKey: Uint8Array, template: UnsignedEventTemplate): NostrEvent {
@@ -1051,14 +1069,14 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
 
   try {
     // 1. Derive deterministic identities (4 merchants + 3 buyers)
-    const barry = deriveSeedIdentity('merchant-barry-studio', network);
-    const foundry = deriveSeedIdentity('merchant-foundry-hardware', network);
-    const ink = deriveSeedIdentity('merchant-ink-ledger-press', network);
-    const mintops = deriveSeedIdentity('merchant-mintops-collective', network);
+    const barry = deriveSeedIdentity('merchant-barry-studio');
+    const foundry = deriveSeedIdentity('merchant-foundry-hardware');
+    const ink = deriveSeedIdentity('merchant-ink-ledger-press');
+    const mintops = deriveSeedIdentity('merchant-mintops-collective');
 
-    const elena = deriveSeedIdentity('buyer-elena-vance', network);
-    const marcus = deriveSeedIdentity('buyer-marcus-chen', network);
-    const sora = deriveSeedIdentity('buyer-sora-takahashi', network);
+    const elena = deriveSeedIdentity('buyer-elena-vance');
+    const marcus = deriveSeedIdentity('buyer-marcus-chen');
+    const sora = deriveSeedIdentity('buyer-sora-takahashi');
 
     // 2. Seed Merchant Profiles (kind: 0) & Stalls (kind: 30017) with Blossom Avatars & Banners
     const merchantDefs = [
@@ -1070,16 +1088,16 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         handle: 'barrystudio',
         displayName: "Barry's Engineering Studio",
         nip05: 'barry@marketplace.scruple.money',
-        tagline: 'Fixed-scope software engineering, Nostr protocols & security audits settled in Scruple.',
+        tagline: 'Fixed-scope software engineering, brand design & starter kits paid in Scruple eCash.',
         about:
-          'Independent full-stack TypeScript, Rust, and Nostr protocol engineering practice. Fixed milestones, written deliverables, zero hourly billing games.',
+          'Independent full-stack TypeScript, Rust, and brand design practice. Fixed milestones, written deliverables, and instant Scruple eCash checkout.',
         location: 'Austin, TX (Remote Worldwide)',
         shippingOrigin: null,
-        shippingPolicy: 'All engineering deliverables are shipped digitally via signed Git bundles, PR reviews, or encrypted archives.',
+        shippingPolicy: 'All engineering and design deliverables are shipped digitally via signed Git bundles, PR reviews, or encrypted archives.',
         returnPolicy: 'Every fixed-scope engagement includes one structured revision pass at no extra charge.',
         responseTime: 'Within 6 hours',
         website: 'https://scruple.money',
-        rails: ['xsl-l1', 'xsl-ecash'] as const,
+        rails: ['xsl-ecash'] as const,
         createdAt: anchor - 20 * DAY,
       },
       {
@@ -1090,16 +1108,16 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         handle: 'foundryhw',
         displayName: 'Foundry Hardware Co.',
         nip05: 'foundry@marketplace.scruple.money',
-        tagline: 'Precision-milled RandomX frames, air-gapped SQIsign kits & sovereign hardware.',
+        tagline: 'Precision-milled RandomX frames, numbered medallions & wearable goods.',
         about:
-          'Small-batch open hardware shop machining anodized mining frames, cold-signing kits, and numbered Scruple medallions from Austin, Texas.',
+          'Small-batch open hardware and workshop shop machining anodized mining frames, numbered brass medallions, and washed linen apparel from Austin, Texas.',
         location: 'Austin, TX, USA',
         shippingOrigin: 'Austin, TX, USA',
-        shippingPolicy: 'In-stock orders dispatch within 2 business days in discreet, unbranded archival packaging with tracking sent via NIP-59.',
+        shippingPolicy: 'In-stock orders dispatch within 2 business days in discreet, unbranded archival packaging with tracking sent via encrypted order chat.',
         returnPolicy: '30-day hardware replacement warranty for manufacturing defects. Open-source schematics included.',
         responseTime: 'Within 12 hours',
         website: 'https://scruple.money',
-        rails: ['xsl-l1', 'xsl-ecash'] as const,
+        rails: ['xsl-ecash'] as const,
         createdAt: anchor - 18 * DAY,
       },
       {
@@ -1110,16 +1128,16 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         handle: 'inkandledger',
         displayName: 'Ink & Ledger Press',
         nip05: 'press@marketplace.scruple.money',
-        tagline: 'Archival clothbound monographs, fine letterpress editions & brass desk instruments.',
+        tagline: 'Archival clothbound monographs, brass desk instruments & small-batch Portland coffee.',
         about:
-          'Independent letterpress studio and bookbinder producing durable physical artifacts for post-quantum sound money.',
+          'Independent letterpress studio, bookbinder, and specialty goods workshop producing durable books, heirloom desk objects, and fresh small-batch coffee in Portland.',
         location: 'Portland, OR, USA',
         shippingOrigin: 'Portland, OR, USA',
-        shippingPolicy: 'Books ship in rigid corner-protected archival mailers via USPS Priority or DHL Express.',
+        shippingPolicy: 'Books and parcels ship in rigid corner-protected archival mailers via USPS Priority or DHL Express.',
         returnPolicy: 'Damaged-in-transit items are replaced immediately upon photo verification.',
         responseTime: 'Within 24 hours',
         website: 'https://scruple.money',
-        rails: ['xsl-l1', 'xsl-ecash'] as const,
+        rails: ['xsl-ecash'] as const,
         createdAt: anchor - 16 * DAY,
       },
       {
@@ -1130,16 +1148,16 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         handle: 'mintops',
         displayName: 'MintOps Collective',
         nip05: 'ops@marketplace.scruple.money',
-        tagline: 'SIP-0002 eCash federations, hardened Nostr relays & post-quantum infrastructure.',
+        tagline: 'Scruple eCash mints, hardened Nostr relays & private server infrastructure.',
         about:
-          'Systems operators specializing in Scruple full nodes, SIP-0002 federation guardians, SQLite-backed Nostr relays, and zero-custody architecture.',
+          'Systems operators specializing in Scruple eCash mints, self-hosted Nostr relays, deployment blueprints, and private Linux server infrastructure.',
         location: 'Zurich / Global Remote',
         shippingOrigin: null,
         shippingPolicy: 'Delivered via encrypted handoff call, reproducible Ansible/systemd playbooks, and signed checksums.',
         returnPolicy: '14-day post-deployment stabilization support included with every ops package.',
         responseTime: 'Within 8 hours',
         website: 'https://scruple.money',
-        rails: ['xsl-l1', 'xsl-ecash'] as const,
+        rails: ['xsl-ecash'] as const,
         createdAt: anchor - 14 * DAY,
       },
     ];
@@ -1191,7 +1209,6 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
               returnPolicy: m.returnPolicy,
               responseTime: m.responseTime,
               acceptedRails: m.rails,
-              xslAddress: m.id.xslAddress,
               ecashMints: mints,
               website: m.website,
               createdAt: m.createdAt + 60,
@@ -1210,7 +1227,7 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         accent: PALETTE.rust,
         name: 'elenavance',
         displayName: 'Elena Vance',
-        about: 'Cryptography researcher & hardware collector settling in Scruple.',
+        about: 'Cryptography researcher & hardware collector paying with Scruple.',
       },
       {
         id: marcus,
@@ -1252,7 +1269,7 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
       );
     });
 
-    // 4. Seed 12 Rich Listings (kind: 30402) across Physical, Digital, and Service types
+    // 4. Seed 12 Diverse Approved Listings (kind: 30402) across 12 distinct categories (eCash-only)
     const listingSpecs: Array<{
       merchant: SeedIdentity;
       merchantName: string;
@@ -1263,7 +1280,7 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
       tint: RGB;
       input: Omit<MarketplaceListingInput, 'images' | 'xslAddress' | 'ecashMints'>;
     }> = [
-      // --- Barry's Engineering Studio (4 digital/service listings) ---
+      // --- Barry's Engineering Studio (4 digital/service listings across 4 categories) ---
       {
         merchant: barry,
         merchantName: "BARRY'S ENGINEERING STUDIO",
@@ -1282,15 +1299,15 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
 Send a private Git repository URL or signed diff bundle inside the encrypted order chat. I perform a deep manual audit covering:
 
 - **Correctness & Edge Cases:** Integer overflow, async race conditions, error propagation, and input boundary handling.
-- **Security & Custody Hygiene:** XSS/SSRF vectors, SQLite parameterization, signature verification, and secret handling.
+- **Security & Data Hygiene:** XSS/SSRF vectors, SQLite parameterization, signature verification, and secret handling.
 - **Performance & Maintainability:** Hot-path allocations, bundle bloat, and idiomatic TypeScript / Rust refactoring.
 
 ### Handoff
-You receive a structured Markdown report categorized by severity (**Critical / High / Medium / Suggestion**), concrete diff patches for top findings, and a 30-minute async Q&A follow-up.`,
+You receive a structured Markdown report categorized by severity (**Critical / High / Medium / Suggestion**), concrete diff patches for top findings, and a 30-minute async Q&A follow-up. Instant private settlement via **Scruple eCash**.`,
           listingType: 'service',
           category: 'code-review-audit',
           priceGrains: 1_500_000_000, // 15 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           turnaround: '3 business days',
           deliverables: [
@@ -1305,7 +1322,7 @@ You receive a structured Markdown report categorized by severity (**Critical / H
             { label: 'Languages', value: 'TypeScript, Rust, SQLite, Node.js' },
             { label: 'Follow-Up', value: '1 Remediation PR Pass Included' },
           ],
-          tags: ['code-review', 'typescript', 'rust', 'audit', 'nostr'],
+          tags: ['code-review', 'typescript', 'rust', 'audit', 'ecash'],
           stallId: 'default',
           createdAt: anchor - 9 * DAY,
         },
@@ -1329,12 +1346,12 @@ A complete fixed-price web build from visual system through production deploymen
 
 - Custom responsive design system (Light + Dark editorial themes)
 - Clean semantic HTML, accessible keyboard navigation, and Open Graph metadata
-- Optional Nostr relay / Scruple L1 / Blossom integration
+- Optional Nostr, Scruple eCash payments & media hosting integration
 - Full source ownership handed over via Git repository with CI checks`,
           listingType: 'service',
           category: 'web-app-builds',
           priceGrains: 12_000_000_000, // 120 XSL
-          acceptedRails: ['xsl-l1'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           turnaround: '10 business days',
           deliverables: [
@@ -1349,7 +1366,7 @@ A complete fixed-price web build from visual system through production deploymen
             { label: 'Pages Included', value: 'Up to 6 custom views' },
             { label: 'Revisions', value: '2 structured review rounds' },
           ],
-          tags: ['web-build', 'frontend', 'react', 'typescript', 'design'],
+          tags: ['web-build', 'frontend', 'react', 'typescript', 'ecash'],
           stallId: 'default',
           createdAt: anchor - 8 * DAY,
         },
@@ -1358,41 +1375,41 @@ A complete fixed-price web build from visual system through production deploymen
         merchant: barry,
         merchantName: "BARRY'S ENGINEERING STUDIO",
         plate: 'PLATE III',
-        plateTitle: 'CROSS-PLATFORM MOBILE APP MVP',
-        motif: 'mobile-mvp',
+        plateTitle: 'EDITORIAL BRAND IDENTITY PACK',
+        motif: 'design-kit',
         accent: PALETTE.rust,
         tint: PALETTE.rustSoft,
         input: {
-          slug: 'mobile-app-mvp-build',
-          title: 'Cross-Platform Mobile App MVP Build',
+          slug: 'editorial-brand-identity-kit',
+          title: 'Editorial Brand Identity & Visual System Pack',
           summary:
-            'Fixed-scope iOS & Android MVP (React Native / Expo or PWA) with clean offline state, QR scanning, and Nostr signer support.',
-          description: `### Ship Your v1 Mobile Product Without Agency Overhead
+            'Custom wordmark, emblem SVG suite, archival color tokens, typography pairing, and social preview templates delivered in 5 days.',
+          description: `### Cohesive Visual Identity Without Agency Bloat
 
-Focused three-week sprint delivering an installable iOS & Android MVP engineered for real users:
+Everything a new storefront, software product, or independent studio needs to look unmistakably intentional across web, print, and social previews:
 
-- Core user flows (up to 8 screens) with crisp typography and tactile navigation
-- Local encrypted key storage, camera QR scanner, and background relay sync
-- Automated test suite + TestFlight / APK release build configuration`,
+- Primary logo mark, monochrome stamp, and favicon/app-icon suite in clean hand-optimized SVG
+- Light & Dark color token palette with WCAG AA contrast ratios pre-verified
+- Typography pairing guide plus reusable Open Graph & storefront banner templates`,
           listingType: 'service',
-          category: 'web-app-builds',
-          priceGrains: 25_000_000_000, // 250 XSL
-          acceptedRails: ['xsl-l1'],
+          category: 'design-media',
+          priceGrains: 4_800_000_000, // 48 XSL
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
-          turnaround: '3 weeks',
+          turnaround: '5 business days',
           deliverables: [
-            'Complete cross-platform React Native / Expo repository',
-            'Signed TestFlight & Android APK build pipeline',
-            'Architecture handoff walkthrough & runbook',
+            'Master SVG wordmark, emblem, and icon pack',
+            'CSS design tokens & typography specimen sheet',
+            'Editable storefront banner & social card templates',
           ],
           requirements:
-            'Provide your core feature list, wireframes (if any), and target APIs/relays in the encrypted project brief.',
+            'Share your project name, audience, and 2–3 visual references inside the encrypted order brief.',
           specs: [
-            { label: 'Platforms', value: 'iOS & Android' },
-            { label: 'Screens', value: 'Up to 8 core screens' },
-            { label: 'Source License', value: '100% Client-Owned' },
+            { label: 'Formats', value: 'SVG, PNG, Figma & CSS Tokens' },
+            { label: 'Concepts', value: '2 Initial Directions + 2 Revisions' },
+            { label: 'License', value: '100% Commercial Ownership' },
           ],
-          tags: ['mobile', 'mvp', 'ios', 'android', 'nostr'],
+          tags: ['branding', 'design', 'logo', 'svg', 'ui-ux'],
           stallId: 'default',
           createdAt: anchor - 7 * DAY,
         },
@@ -1401,46 +1418,46 @@ Focused three-week sprint delivering an installable iOS & Android MVP engineered
         merchant: barry,
         merchantName: "BARRY'S ENGINEERING STUDIO",
         plate: 'PLATE IV',
-        plateTitle: 'PROTOCOL & NOSTR SECURITY AUDIT',
-        motif: 'security-audit',
+        plateTitle: 'ECASH STOREFRONT STARTER KIT',
+        motif: 'software-kit',
         accent: PALETTE.rust,
         tint: PALETTE.rustSoft,
         input: {
-          slug: 'nostr-protocol-security-audit',
-          title: 'Protocol & Nostr Relay Security Audit',
+          slug: 'ecash-storefront-starter-kit',
+          title: 'TypeScript eCash Storefront & CLI Starter Kit',
           summary:
-            'Threat modeling and adversarial penetration review for Nostr relays, NIP-59 gift-wrap flows, Blossom servers, and L1/eCash integrations.',
-          description: `### Adversarial Review for Sovereign Software
+            'Production-ready TypeScript template for indie merchants accepting instant Scruple eCash payments with digital delivery hooks.',
+          description: `### Ship Your Own eCash Storefront in an Afternoon
 
-Specifically tailored for Nostr and Scruple ecosystem applications where cryptographic invariants cannot fail silently:
+Clean, modular MIT-licensed TypeScript codebase with zero third-party payment processor lock-in:
 
-- **NIP-42 / NIP-59 Isolation Testing:** Verifying private gift wraps can never leak across pubkeys or FTS5 search indexes.
-- **Payment & Replay Analysis:** Integer grain arithmetic, dust-floor validation, double-spend (` + '`dsproofs`' + `) handling, and SIP-0002 checksum checks.
-- **Reproducible Proof-of-Concept Tests:** Every confirmed vulnerability ships with a failing regression test.`,
-          listingType: 'service',
-          category: 'code-review-audit',
-          priceGrains: 8_500_000_000, // 85 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+- Responsive product catalog, cart, and instant **Scruple eCash** checkout drawer
+- Built-in token verification helpers and webhook/email digital fulfillment pipeline
+- Full Vitest suite, SQLite storage layer, and single-command Dockerfile`,
+          listingType: 'digital',
+          category: 'software-templates',
+          priceGrains: 3_500_000_000, // 35 XSL
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
-          turnaround: '5 business days',
+          turnaround: 'Instant download',
           deliverables: [
-            'Threat model & full security findings dossier',
-            'Executable Vitest / Rust regression proofs for all findings',
-            'Post-fix verification sign-off letter',
+            'Complete TypeScript + Vite + Node starter repository (.tar.gz)',
+            'CLI checkout & receipt generator scripts',
+            'Deployment playbook & 14-day setup Q&A',
           ],
           requirements:
-            'Share repository commit hash and deployment architecture notes inside the private order thread.',
+            'Indicate whether you prefer SQLite or PostgreSQL storage so we include the matching starter config.',
           specs: [
-            { label: 'Focus', value: 'Nostr NIP-42/59, Scruple L1, SIP-0002' },
-            { label: 'Re-Test', value: 'Included within 30 days' },
+            { label: 'Stack', value: 'TypeScript, React 19, Node 22+' },
+            { label: 'License', value: 'MIT (Unlimited Commercial Projects)' },
           ],
-          tags: ['security', 'audit', 'nostr', 'cryptography', 'nip59'],
+          tags: ['template', 'typescript', 'starter-kit', 'ecash', 'cli'],
           stallId: 'default',
           createdAt: anchor - 6 * DAY,
         },
       },
 
-      // --- Foundry Hardware Co. (4 physical goods) ---
+      // --- Foundry Hardware Co. (3 physical goods across 3 categories) ---
       {
         merchant: foundry,
         merchantName: 'FOUNDRY HARDWARE CO.',
@@ -1465,7 +1482,7 @@ Precision-cut from 3mm matte-anodized 6061 aluminum extrusion with stainless ste
           listingType: 'physical',
           category: 'hardware-electronics',
           priceGrains: 4_200_000_000, // 42 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           stock: 14,
           condition: 'new',
@@ -1501,62 +1518,6 @@ Precision-cut from 3mm matte-anodized 6061 aluminum extrusion with stainless ste
         merchant: foundry,
         merchantName: 'FOUNDRY HARDWARE CO.',
         plate: 'PLATE VI',
-        plateTitle: 'AIR-GAPPED SQISIGN COLD SIGNER',
-        motif: 'cold-signer',
-        accent: PALETTE.olive,
-        tint: PALETTE.oliveSoft,
-        input: {
-          slug: 'air-gapped-sqisign-cold-signer-kit',
-          title: 'Air-Gapped SQIsign Cold Signer Kit',
-          summary:
-            'Open-hardware offline signing kit with 2.9" e-ink display, QR camera module, zero wireless radios, and machined aluminum enclosure.',
-          description: `### Zero Radios. Zero Cloud. Post-Quantum Ready.
-
-Designed for cold-storage Scruple (` + '`xsl1p...`' + `) key generation and air-gapped PSBT/transaction signing over animated QR codes.
-
-- Physically absent Wi-Fi, Bluetooth, and cellular hardware
-- High-contrast 2.9" matte e-ink screen readable in direct sunlight
-- MicroSD + camera QR air-gap workflow with deterministic reproducible firmware
-- Includes stainless steel 24-word backup plate and archival storage tin`,
-          listingType: 'physical',
-          category: 'hardware-electronics',
-          priceGrains: 2_850_000_000, // 28.5 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
-          status: 'active',
-          stock: 9,
-          condition: 'new',
-          location: 'Austin, TX, USA',
-          shippingZones: [
-            {
-              id: 'us-priority',
-              name: 'US Priority Tracked',
-              priceGrains: 150_000_000, // 1.5 XSL
-              regions: ['US'],
-              eta: '2–4 business days',
-            },
-            {
-              id: 'worldwide',
-              name: 'Worldwide Tracked Express',
-              priceGrains: 450_000_000, // 4.5 XSL
-              regions: ['Worldwide'],
-              eta: '5–10 business days',
-            },
-          ],
-          specs: [
-            { label: 'Display', value: '2.9" High-Contrast Monochrome E-Ink' },
-            { label: 'Radios', value: 'None (Hardware Air-Gapped)' },
-            { label: 'Enclosure', value: 'Bead-Blasted Aluminum + Brass Screws' },
-            { label: 'Includes', value: 'Steel Seed Plate + Tamper-Evident Bag' },
-          ],
-          tags: ['cold-signer', 'sqisign', 'security', 'hardware', 'air-gapped'],
-          stallId: 'default',
-          createdAt: anchor - 4 * DAY,
-        },
-      },
-      {
-        merchant: foundry,
-        merchantName: 'FOUNDRY HARDWARE CO.',
-        plate: 'PLATE VII',
         plateTitle: 'SCRUPLE ENAMEL & BRASS MEDALLION',
         motif: 'coin-medallion',
         accent: PALETTE.gold,
@@ -1576,7 +1537,7 @@ Struck from 4mm solid brass, hand-filled with Scruple sage cloisonné enamel (` 
           listingType: 'physical',
           category: 'art-collectibles',
           priceGrains: 450_000_000, // 4.5 XSL
-          acceptedRails: ['xsl-ecash', 'xsl-l1'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           stock: 37,
           condition: 'handmade',
@@ -1604,13 +1565,13 @@ Struck from 4mm solid brass, hand-filled with Scruple sage cloisonné enamel (` 
           ],
           tags: ['medallion', 'brass', 'collectible', 'enamel', 'scruple'],
           stallId: 'default',
-          createdAt: anchor - 3 * DAY,
+          createdAt: anchor - 4 * DAY,
         },
       },
       {
         merchant: foundry,
         merchantName: 'FOUNDRY HARDWARE CO.',
-        plate: 'PLATE VIII',
+        plate: 'PLATE VII',
         plateTitle: 'WASHED LINEN SCRUPLE CAP',
         motif: 'linen-cap',
         accent: PALETTE.olive,
@@ -1620,11 +1581,11 @@ Struck from 4mm solid brass, hand-filled with Scruple sage cloisonné enamel (` 
           title: 'Heavyweight Washed Linen Scruple Cap (℈ Embroidered)',
           summary:
             'Unstructured 6-panel olive washed linen cap featuring a subtle sage & cream embroidered ℈ mark and solid brass buckle strap.',
-          description: `### Subtle Sovereign Everyday Wear
+          description: `### Subtle Everyday Wear
 
 Cut from breathable 310gsm garment-washed Belgian linen in archival olive drab. Finished with low-profile embroidery of the Scruple ` + '`℈`' + ` mark—zero loud billboards, built to patina gracefully over years.
 
-- Instant checkout over **SIP-0002 eCash** (` + '`scashA...`' + `)
+- Instant private checkout with **Scruple eCash**
 - Solid antiqued brass slide buckle
 - Cotton twill sweatband with woven Foundry Hardware label`,
           listingType: 'physical',
@@ -1656,17 +1617,17 @@ Cut from breathable 310gsm garment-washed Belgian linen in archival olive drab. 
             { label: 'Colorway', value: 'Archival Olive / Sage Stitch' },
             { label: 'Closure', value: 'Solid Brass Clasp (One Size)' },
           ],
-          tags: ['cap', 'apparel', 'linen', 'merch', 'ecash-only'],
+          tags: ['cap', 'apparel', 'linen', 'clothing', 'ecash'],
           stallId: 'default',
-          createdAt: anchor - 2 * DAY,
+          createdAt: anchor - 3 * DAY,
         },
       },
 
-      // --- Ink & Ledger Press (2 physical books/desk goods) ---
+      // --- Ink & Ledger Press (3 physical goods across 3 categories) ---
       {
         merchant: ink,
         merchantName: 'INK & LEDGER PRESS',
-        plate: 'PLATE IX',
+        plate: 'PLATE VIII',
         plateTitle: 'SCRUPLE WHITEPAPER HARDCOVER',
         motif: 'whitepaper-book',
         accent: PALETTE.rust,
@@ -1675,10 +1636,10 @@ Cut from breathable 310gsm garment-washed Belgian linen in archival olive drab. 
           slug: 'scruple-whitepaper-hardcover-edition',
           title: 'Scruple Technical Whitepaper — Linen Hardcover Edition',
           summary:
-            'Smyth-sewn rust bookcloth hardcover printing of the complete Scruple L1 + SIP-0002 specifications on 120gsm warm archival cotton paper.',
+            'Smyth-sewn rust bookcloth hardcover printing of the complete Scruple & eCash specifications on 120gsm warm archival cotton paper.',
           description: `### Built for the Reference Shelf
 
-Typeset in Newsreader and JetBrains Mono with wide marginalia, full BIP-350 Bech32m test vectors, SQIsign parameter tables, and SIP-0002 STARK eCash protocol diagrams.
+Typeset in Newsreader and JetBrains Mono with wide marginalia, complete protocol test vectors, cryptographic parameter tables, and eCash architecture diagrams.
 
 - **Binding:** Smyth-sewn signatures that lay completely flat on a workbench
 - **Cover:** Rust Japanese bookcloth stamped in matte gold foil
@@ -1687,7 +1648,7 @@ Typeset in Newsreader and JetBrains Mono with wide marginalia, full BIP-350 Bech
           listingType: 'physical',
           category: 'books-print',
           priceGrains: 650_000_000, // 6.5 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           stock: 42,
           condition: 'new',
@@ -1713,15 +1674,15 @@ Typeset in Newsreader and JetBrains Mono with wide marginalia, full BIP-350 Bech
             { label: 'Paper', value: '120 gsm Acid-Free Warm Cotton Stock' },
             { label: 'Trim Size', value: '170 × 240 mm' },
           ],
-          tags: ['book', 'whitepaper', 'hardcover', 'print', 'sip0002'],
+          tags: ['book', 'whitepaper', 'hardcover', 'print', 'ecash'],
           stallId: 'default',
-          createdAt: anchor - 36 * HOUR,
+          createdAt: anchor - 48 * HOUR,
         },
       },
       {
         merchant: ink,
         merchantName: 'INK & LEDGER PRESS',
-        plate: 'PLATE X',
+        plate: 'PLATE IX',
         plateTitle: 'APOTHECARY BRASS WEIGHT SET',
         motif: 'brass-weights',
         accent: PALETTE.gold,
@@ -1733,13 +1694,13 @@ Typeset in Newsreader and JetBrains Mono with wide marginalia, full BIP-350 Bech
             'Machined C360 solid brass historical apothecary weights calibrated in authentic Roman/Troy scruples (20 grains each) in a walnut block.',
           description: `### The Historical Unit Behind the Currency
 
-Before Scruple became a post-quantum cryptocurrency, a *scruple* (` + '`℈`' + `) was the apothecary standard of exactly **20 grains** (` + '`~1.296 g`' + `).
+Before Scruple became a post-quantum digital cash currency, a *scruple* (` + '`℈`' + `) was the apothecary standard of exactly **20 grains** (` + '`~1.296 g`' + `).
 
 This heirloom desk set includes six precision-turned solid C360 brass calibration weights—**1℈, 2℈, 4℈, 8℈, 12℈, and 24℈**—nested inside an oiled American black walnut presentation block with brass tweezers.`,
           listingType: 'physical',
           category: 'home-goods',
           priceGrains: 1_800_000_000, // 18 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           stock: 6,
           condition: 'handmade',
@@ -1765,51 +1726,105 @@ This heirloom desk set includes six precision-turned solid C360 brass calibratio
             { label: 'Case', value: 'Oiled American Black Walnut Block' },
             { label: 'Tolerance', value: '±0.02 g Calibration Machined' },
           ],
-          tags: ['brass', 'weights', 'desk', 'apothecary', 'handmade'],
+          tags: ['brass', 'weights', 'desk', 'home', 'handmade'],
+          stallId: 'default',
+          createdAt: anchor - 36 * HOUR,
+        },
+      },
+      {
+        merchant: ink,
+        merchantName: 'INK & LEDGER PRESS',
+        plate: 'PLATE X',
+        plateTitle: 'PORTLAND SINGLE-ORIGIN COFFEE',
+        motif: 'coffee-bag',
+        accent: PALETTE.rust,
+        tint: PALETTE.rustSoft,
+        input: {
+          slug: 'portland-single-origin-coffee-roast',
+          title: 'Small-Batch Single-Origin Pour-Over Coffee (1 lb Whole Bean)',
+          summary:
+            'Fresh-roasted washed Ethiopian Yirgacheffe whole beans with notes of bergamot, dark cocoa, and toasted almond. Roasted weekly in Portland.',
+          description: `### Roasted to Order in Small 10 lb Batches
+
+Sourced from high-elevation smallholder farms in Gedeb, Ethiopia and light-medium roasted in Portland specifically for pour-over, AeroPress, and crisp espresso extraction.
+
+- **Tasting Notes:** Bergamot citrus, raw honey, cocoa nib, and clean stone-fruit finish
+- **Roast Schedule:** Roasted every Monday and Thursday; bagged warm in one-way valve kraft pouches
+- **Instant Checkout:** Pay in seconds with private **Scruple eCash**`,
+          listingType: 'physical',
+          category: 'food-coffee-tea',
+          priceGrains: 180_000_000, // 1.8 XSL
+          acceptedRails: ['xsl-ecash'],
+          status: 'active',
+          stock: 30,
+          condition: 'new',
+          location: 'Portland, OR, USA',
+          shippingZones: [
+            {
+              id: 'us-fresh',
+              name: 'US Priority Fresh Mailer',
+              priceGrains: 50_000_000, // 0.5 XSL
+              regions: ['US'],
+              eta: '2–4 business days',
+            },
+            {
+              id: 'intl-air',
+              name: 'International Priority Air',
+              priceGrains: 190_000_000, // 1.9 XSL
+              regions: ['CA', 'EU', 'UK', 'JP'],
+              eta: '5–9 business days',
+            },
+          ],
+          specs: [
+            { label: 'Origin', value: 'Gedeb, Yirgacheffe, Ethiopia' },
+            { label: 'Process', value: 'Washed, Sun-Dried Raised Beds' },
+            { label: 'Net Weight', value: '454 g (1 lb Whole Bean)' },
+          ],
+          tags: ['coffee', 'single-origin', 'pour-over', 'specialty-food', 'roast'],
           stallId: 'default',
           createdAt: anchor - 24 * HOUR,
         },
       },
 
-      // --- MintOps Collective (2 digital/consulting listings) ---
+      // --- MintOps Collective (2 digital/consulting listings across 2 categories) ---
       {
         merchant: mintops,
         merchantName: 'MINTOPS COLLECTIVE',
         plate: 'PLATE XI',
-        plateTitle: 'SIP-0002 FEDERATION NODE SETUP',
+        plateTitle: 'SCRUPLE NODE & ECASH MINT SETUP',
         motif: 'federation-ops',
         accent: PALETTE.sageDark,
         tint: PALETTE.oliveSoft,
         input: {
-          slug: 'sip0002-federation-node-setup',
-          title: 'SIP-0002 Federation & Scruple Node Hardening Setup',
+          slug: 'ecash-mint-node-setup',
+          title: 'Scruple Full Node & eCash Mint Hardening Setup',
           summary:
-            'End-to-end deployment of a hardened Scruple full node + SIP-0002 eCash guardian stack with automated backups, monitoring, and failover.',
-          description: `### Production-Grade Post-Quantum Mint Infrastructure
+            'End-to-end deployment of a hardened Scruple full node and federated eCash mint with automated backups, monitoring, and failover.',
+          description: `### Production-Grade Scruple eCash Infrastructure
 
-We configure and harden your dedicated Linux / Proxmox LXC or bare-metal servers for running a reliable Scruple L1 full node and SIP-0002 federation guardian:
+We configure and harden your dedicated Linux / Proxmox LXC or bare-metal servers for running a reliable Scruple full node and federated eCash mint:
 
-- Isolated systemd sandboxing, firewalling, and dynamic `.concat('`.cookie`', ` RPC authentication
-- Automated Prometheus / journald alerts for chain height lag, mempool depth, and peer drops
-- Encrypted offsite backup strategy & disaster recovery runbook tested live with your team`),
+- Isolated systemd sandboxing, firewalling, and authenticated local RPC access
+- Automated Prometheus / journald alerts for chain height lag, mint availability, and peer drops
+- Encrypted offsite backup strategy & disaster recovery runbook tested live with your team`,
           listingType: 'service',
           category: 'consulting-ops',
           priceGrains: 6_000_000_000, // 60 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           turnaround: '4 business days',
           deliverables: [
             'Reproducible Ansible / shell provisioning scripts',
             'Hardened systemd units + Cloudflare Tunnel or WireGuard ingress',
-            'Tested backup/restore & guardian key ceremony checklist',
+            'Tested backup/restore & mint key ceremony checklist',
           ],
           requirements:
-            'Share target OS (Debian 12 / Ubuntu 24.04), hosting environment, and guardian quorum size in the private order brief.',
+            'Share target OS (Debian 12 / Ubuntu 24.04), hosting environment, and quorum size in the private order brief.',
           specs: [
             { label: 'Target OS', value: 'Debian 12 / Proxmox LXC / Bare Metal' },
             { label: 'Support Window', value: '14 Days Post-Launch Included' },
           ],
-          tags: ['sip0002', 'ecash', 'node', 'devops', 'federation'],
+          tags: ['ecash', 'mint', 'node', 'devops', 'consulting'],
           stallId: 'default',
           createdAt: anchor - 14 * HOUR,
         },
@@ -1818,33 +1833,33 @@ We configure and harden your dedicated Linux / Proxmox LXC or bare-metal servers
         merchant: mintops,
         merchantName: 'MINTOPS COLLECTIVE',
         plate: 'PLATE XII',
-        plateTitle: 'NOSTR RELAY & BLOSSOM DEPLOY PACK',
+        plateTitle: 'NOSTR RELAY & MEDIA DEPLOY PACK',
         motif: 'relay-package',
         accent: PALETTE.sageDark,
         tint: PALETTE.oliveSoft,
         input: {
           slug: 'nostr-relay-blossom-deployment-pack',
-          title: 'Production Nostr Relay + Blossom Deployment Package',
+          title: 'Production Nostr Relay & Media Host Deployment Package',
           summary:
-            'Turnkey production blueprint: hardened systemd units, SQLite WAL + FTS5 tuning scripts, Cloudflare Tunnel templates, and backup timers.',
-          description: `### Launch a Sovereign Nostr Relay + Media Host in 20 Minutes
+            'Turnkey production blueprint: hardened systemd units, SQLite tuning scripts, Cloudflare Tunnel templates, and backup timers.',
+          description: `### Launch a Self-Hosted Nostr Relay + Media Server in 20 Minutes
 
-A curated, battle-tested digital deployment bundle engineered for Node 26 ` + '`node:sqlite`' + ` relays and Blossom (` + '`BUD-01/02/11/12`' + `) media servers:
+A curated, battle-tested digital deployment bundle engineered for Node SQLite relays and self-hosted media servers:
 
 - Hardened ` + '`systemd`' + ` service units with strict filesystem sandboxing
-- Automated online SQLite ` + '`.backup`' + ` + rsync Blossom replication timers
-- Rate-limit, NIP-42 clock-skew, and NIP-50 FTS5 health probe scripts
-- Instant digital delivery link sent inside your encrypted NIP-59 order thread + 24h onboarding Q&A`,
+- Automated online SQLite ` + '`.backup`' + ` + rsync media replication timers
+- Rate-limit, authentication, and full-text search health probe scripts
+- Instant digital delivery link sent inside your encrypted order chat + 24h onboarding Q&A`,
           listingType: 'digital',
           category: 'digital-downloads',
           priceGrains: 950_000_000, // 9.5 XSL
-          acceptedRails: ['xsl-ecash', 'xsl-l1'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           turnaround: 'Instant / 24h Q&A',
           deliverables: [
             'Signed tarball with systemd, backup & monitoring playbooks',
             '40-page Markdown operations manual',
-            '24-hour async onboarding Q&A via encrypted NIP-17 DM',
+            '24-hour async onboarding Q&A via encrypted direct message',
           ],
           requirements:
             'No prerequisites—simply indicate whether you run Debian/Proxmox or Docker so we highlight the matching profile.',
@@ -1852,7 +1867,7 @@ A curated, battle-tested digital deployment bundle engineered for Node 26 ` + '`
             { label: 'Format', value: 'Signed .tar.gz + SHA-256 Manifest' },
             { label: 'License', value: 'MIT (Unlimited Personal/Org Hosts)' },
           ],
-          tags: ['nostr', 'relay', 'blossom', 'digital-download', 'systemd'],
+          tags: ['nostr', 'relay', 'media', 'digital-download', 'systemd'],
           stallId: 'default',
           createdAt: anchor - 4 * HOUR,
         },
@@ -1877,8 +1892,7 @@ A curated, battle-tested digital deployment bundle engineered for Node 26 ` + '`
         {
           ...spec.input,
           images: [imageUrl],
-          xslAddress: spec.merchant.xslAddress,
-          ecashMints: spec.input.acceptedRails.includes('xsl-ecash') ? mints : [],
+          ecashMints: mints,
         },
         network,
       );
@@ -1898,23 +1912,23 @@ A curated, battle-tested digital deployment bundle engineered for Node 26 ` + '`
         tint: PALETTE.oliveSoft,
         input: {
           slug: 'titanium-seed-backup-plates',
-          title: 'Laser-Engraved Grade-5 Titanium Seed Backup Plates',
+          title: 'Hand-Finished Grade-5 Titanium Seed Backup Plates',
           summary:
-            'Fireproof 2 mm Ti-6Al-4V seed backup pair with tamper-evident brass bolts and center-punch stamping jig for SQIsign & Nostr recovery.',
+            'Fireproof 2 mm Grade-5 titanium recovery plates with hand-beveled edges, brass bolts, and center-punch stamping jig.',
           description: `### Fireproof Offline Seed Preservation
 
-Machined from aerospace-grade **2 mm Grade-5 Titanium (Ti-6Al-4V)** with a melting point above 1,660°C, rated for long-term storage of BIP-39 / SQIsign and Nostr ` + '`nsec`' + ` backups:
+Hand-finished from aerospace-grade **2 mm Grade-5 Titanium (Ti-6Al-4V)** with a melting point above 1,660°C, built for long-term storage of 24-word recovery phrases and private key backups:
 
 - Precision laser-etched 24-word grid on both inner faces
 - Includes hardened tungsten center punch and solid brass tamper-evident fasteners
 - Ships worldwide in plain unbranded kraft packaging`,
           listingType: 'physical',
-          category: 'hardware-electronics',
+          category: 'crafts-handmade',
           priceGrains: 650_000_000, // 6.5 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           stock: 14,
-          condition: 'new',
+          condition: 'handmade',
           location: 'Austin, TX, USA',
           shippingZones: [
             {
@@ -1936,7 +1950,7 @@ Machined from aerospace-grade **2 mm Grade-5 Titanium (Ti-6Al-4V)** with a melti
             { label: 'Alloy', value: 'Ti-6Al-4V Grade 5 (2 mm Thick)' },
             { label: 'Fire Rating', value: '1,660°C / Corrosion-Proof' },
           ],
-          tags: ['titanium', 'seed-backup', 'cold-storage', 'hardware', 'pending-demo'],
+          tags: ['titanium', 'seed-backup', 'handmade', 'metalwork', 'pending-demo'],
           stallId: 'default',
           createdAt: anchor - 2 * HOUR,
         },
@@ -1945,40 +1959,40 @@ Machined from aerospace-grade **2 mm Grade-5 Titanium (Ti-6Al-4V)** with a melti
         merchant: barry,
         merchantName: "BARRY'S ENGINEERING STUDIO",
         plate: 'QUEUE II',
-        plateTitle: 'MCP AGENT & NOSTR BOT SPRINT',
+        plateTitle: 'AI AGENT & AUTOMATION SPRINT',
         motif: 'code-review',
         accent: PALETTE.rust,
         tint: PALETTE.rustSoft,
         input: {
           slug: 'mcp-agent-integration-sprint',
-          title: 'Custom MCP Agent & Nostr Automation Integration Sprint',
+          title: 'Custom AI Agent & MCP Automation Integration Sprint',
           summary:
-            'Fixed-scope 5-day build of a Streamable HTTP MCP server, scoped agent API key auth, and automated Nostr workflow bots.',
+            'Fixed-scope 5-day build of a Streamable HTTP MCP server, scoped agent API key auth, and automated workflow bots.',
           description: `### Sovereign AI Agent Tooling Over Streamable HTTP MCP
 
-Need your personal AI agents to interact cleanly with a Nostr relay, ScruplePay store, or internal ops dashboard?
+Need your personal AI agents to interact cleanly with a Nostr relay, eCash storefront, or internal ops dashboard?
 
-- Standards-compliant **Streamable HTTP MCP (2025-03-26)** JSON-RPC 2.0 endpoint
+- Standards-compliant **Streamable HTTP MCP** JSON-RPC 2.0 endpoint
 - Scoped bearer API keys with SHA-256 hashing, constant-time checks, and immutable audit logs
 - Automated integration test suite + ready-to-paste client configs for Claude Code, Cursor, and custom scripts`,
           listingType: 'service',
-          category: 'web-app-builds',
+          category: 'ai-automation',
           priceGrains: 4_200_000_000, // 42 XSL
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           status: 'active',
           turnaround: '5 business days',
           deliverables: [
             'Typed Streamable HTTP MCP endpoint + JSON Schema tool definitions',
-            'Scoped API key & NIP-98 authentication middleware',
+            'Scoped API key & signed request authentication middleware',
             'Full Vitest / Rust integration test suite + operator docs',
           ],
           requirements:
             'Provide a brief summary of your target APIs, required tool scopes, and deployment stack inside the encrypted order thread.',
           specs: [
-            { label: 'Protocol', value: 'MCP 2025-03-26 Streamable HTTP' },
-            { label: 'Stack', value: 'TypeScript / Node 26 or Rust / Axum' },
+            { label: 'Protocol', value: 'MCP Streamable HTTP' },
+            { label: 'Stack', value: 'TypeScript / Node or Rust / Axum' },
           ],
-          tags: ['mcp', 'agents', 'nostr', 'automation', 'pending-demo'],
+          tags: ['mcp', 'ai-agents', 'automation', 'bots', 'pending-demo'],
           stallId: 'default',
           createdAt: anchor - 1 * HOUR,
         },
@@ -2003,8 +2017,7 @@ Need your personal AI agents to interact cleanly with a Nostr relay, ScruplePay 
         {
           ...spec.input,
           images: [imageUrl],
-          xslAddress: spec.merchant.xslAddress,
-          ecashMints: spec.input.acceptedRails.includes('xsl-ecash') ? mints : [],
+          ecashMints: mints,
         },
         network,
       );
@@ -2033,7 +2046,7 @@ Need your personal AI agents to interact cleanly with a Nostr relay, ScruplePay 
         rating: 5,
         tags: ['clean-code', 'fast-delivery', 'great-communication', 'smooth-ecash'],
         reviewText:
-          'Barry caught a subtle integer rounding bug in our grain fee calculator and two race conditions in our WebSocket reconnect loop. Report arrived in 48 hours with clean patch diffs ready to merge. Settled cleanly via SIP-0002 eCash.',
+          'Barry caught a subtle integer rounding bug in our fee calculator and two race conditions in our WebSocket reconnect loop. Report arrived in 48 hours with clean patch diffs ready to merge. Paid smoothly with instant eCash.',
         replyText:
           'Appreciate the clear threat model upfront, Elena! Glad the patch diffs dropped right into CI without friction.',
       },
@@ -2041,12 +2054,12 @@ Need your personal AI agents to interact cleanly with a Nostr relay, ScruplePay 
         orderId: 'ord-seed-002',
         buyer: marcus,
         merchant: barry,
-        slug: 'nostr-protocol-security-audit',
+        slug: 'ecash-storefront-starter-kit',
         completedAt: anchor - 3 * DAY,
         rating: 5,
-        tags: ['above-and-beyond', 'clean-code', 'responsive'],
+        tags: ['above-and-beyond', 'clean-code', 'responsive', 'smooth-ecash'],
         reviewText:
-          'Thorough NIP-59 isolation audit—even wrote Vitest regression tests proving kind:1059 cannot leak through FTS5 queries. Worth every grain.',
+          'Cleanest TypeScript storefront template I have bought—eCash verification and SQLite migrations worked out of the box and saved us weeks of setup.',
       },
       {
         orderId: 'ord-seed-003',
@@ -2055,7 +2068,7 @@ Need your personal AI agents to interact cleanly with a Nostr relay, ScruplePay 
         slug: 'randomx-mining-rig-frame',
         completedAt: anchor - 4 * DAY,
         rating: 5,
-        tags: ['fast-shipping', 'well-packaged', 'great-quality'],
+        tags: ['fast-shipping', 'well-packaged', 'great-quality', 'smooth-ecash'],
         reviewText:
           'Zero sharp edges, dead-flat anodized rails, and every M3 standoff threaded cleanly on the first try. Dropped CPU temps by 9C over my old rack case.',
         replyText:
@@ -2065,12 +2078,12 @@ Need your personal AI agents to interact cleanly with a Nostr relay, ScruplePay 
         orderId: 'ord-seed-004',
         buyer: elena,
         merchant: foundry,
-        slug: 'air-gapped-sqisign-cold-signer-kit',
+        slug: 'washed-linen-scruple-cap',
         completedAt: anchor - 2 * DAY,
         rating: 5,
-        tags: ['as-described', 'well-packaged', 'great-quality', 'responsive'],
+        tags: ['as-described', 'well-packaged', 'great-quality', 'smooth-ecash'],
         reviewText:
-          'Verified the deterministic firmware build hash right out of the box. E-ink screen is razor sharp and QR signing flow with my watch-only wallet was effortless.',
+          'Heavyweight Belgian linen feels awesome and the sage embroidery is super clean. Instant eCash checkout and shipped the next morning.',
       },
       {
         orderId: 'ord-seed-005',
@@ -2081,7 +2094,7 @@ Need your personal AI agents to interact cleanly with a Nostr relay, ScruplePay 
         rating: 5,
         tags: ['well-packaged', 'great-quality', 'as-described', 'smooth-ecash'],
         reviewText:
-          'Genuinely archival bookmaking. The cotton rag stock feels incredible and the Smyth-sewn binding lays flat beside my keyboard while referencing BIP-350 test vectors.',
+          'Genuinely archival bookmaking. The cotton rag stock feels incredible and the Smyth-sewn binding lays flat beside my keyboard while referencing the specification tables.',
         replyText:
           'Thank you Sora—so glad the flat-lay sewing is earning its place on your desk!',
       },
@@ -2094,7 +2107,7 @@ Need your personal AI agents to interact cleanly with a Nostr relay, ScruplePay 
         rating: 4,
         tags: ['fast-delivery', 'great-communication', 'smooth-ecash'],
         reviewText:
-          'Saved at least a weekend of systemd hardening and WAL backup scripting. Had one minor Proxmox mount question and MintOps answered inside two hours over NIP-17.',
+          'Saved at least a weekend of systemd hardening and backup scripting. Had one minor Proxmox mount question and MintOps answered inside two hours over private messages.',
         replyText:
           'Thanks for the feedback, Sora! We folded your Proxmox bind-mount note into v1.1 of the manual.',
       },

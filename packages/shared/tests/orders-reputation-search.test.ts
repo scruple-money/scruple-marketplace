@@ -11,7 +11,6 @@ import {
   deriveAllOrders,
   encodeScashToken,
   filterAndSortListings,
-  formatAddressBech32m,
   isReviewVerified,
   listingAddressTag,
   parseListingEvent,
@@ -32,8 +31,6 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
   const attackerPk = getPublicKey(attackerSk);
 
   const listingAddr = listingAddressTag(merchantPk, 'hardware-node-kit');
-  const merchantAddr = formatAddressBech32m('mainnet', 1, '33'.repeat(32))!;
-  const txid = 'f'.repeat(64);
   const fedId = 'ab'.repeat(32);
   const ecashToken = encodeScashToken({
     fedId,
@@ -48,8 +45,22 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
       },
     ],
   });
+  const lockedEcashToken = encodeScashToken({
+    fedId,
+    gatewayUrl: 'https://scruple.grownostr.org',
+    memo: 'locked-note',
+    notes: [
+      {
+        treeId: 0,
+        leafIndex: 7,
+        amount: 210_000_000n,
+        secret: new Uint8Array(32).fill(0x55),
+        lockDesc: new Uint8Array([0x01, 0x02, 0x03]),
+      },
+    ],
+  });
 
-  it('validates order arithmetic, builds rumor templates, and rejects bad steps', () => {
+  it('validates order arithmetic, enforces eCash-only rails & bearer tokens, and rejects bad steps', () => {
     const badTotal = validateOrderStepPayload({
       type: 'order_created',
       orderId: 'ord-bad',
@@ -62,9 +73,69 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
       unitPriceGrains: 100_000_000,
       shippingGrains: 10_000_000,
       totalGrains: 999, // wrong!
-      rail: 'xsl-l1',
+      rail: 'xsl-ecash',
     });
     expect(badTotal.ok).toBe(false);
+
+    // L1 rail is strictly rejected across order steps
+    expect(
+      validateOrderStepPayload({
+        type: 'order_created',
+        orderId: 'ord-l1-rejected',
+        listingAddress: listingAddr,
+        listingSlug: 'hardware-node-kit',
+        listingTitle: 'Hardware Node Kit',
+        listingType: 'physical',
+        merchantPubkey: merchantPk,
+        quantity: 1,
+        unitPriceGrains: 100_000_000,
+        shippingGrains: 0,
+        totalGrains: 100_000_000,
+        rail: 'xsl-l1',
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateOrderStepPayload({
+        type: 'order_accepted',
+        orderId: 'ord-1',
+        rail: 'xsl-l1',
+      }).ok,
+    ).toBe(false);
+
+    // order_accepted does not require an L1 paymentAddress and validates ecashMints
+    expect(
+      validateOrderStepPayload({
+        type: 'order_accepted',
+        orderId: 'ord-1',
+        rail: 'xsl-ecash',
+        ecashMints: ['https://scruple.grownostr.org'],
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateOrderStepPayload({
+        type: 'order_accepted',
+        orderId: 'ord-1',
+        ecashMints: ['http://insecure.example'],
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateOrderStepPayload({
+        type: 'payment_sent',
+        orderId: 'ord-1',
+        rail: 'xsl-l1',
+        txid: 'f'.repeat(64),
+      }).ok,
+    ).toBe(false);
+
+    expect(
+      validateOrderStepPayload({
+        type: 'payment_confirmed',
+        orderId: 'ord-1',
+        rail: 'xsl-l1',
+      }).ok,
+    ).toBe(false);
 
     const badEcash = validateOrderStepPayload({
       type: 'payment_sent',
@@ -73,6 +144,15 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
       ecashToken: 'scashAinvalidtoken',
     });
     expect(badEcash.ok).toBe(false);
+
+    // Locked (non-bearer) eCash tokens rejected via validateBearerScashToken
+    const lockedRes = validateOrderStepPayload({
+      type: 'payment_sent',
+      orderId: 'ord-1',
+      rail: 'xsl-ecash',
+      ecashToken: lockedEcashToken,
+    });
+    expect(lockedRes.ok).toBe(false);
 
     const rumor = buildOrderStepRumorTemplate({
       recipientPubkey: merchantPk,
@@ -95,14 +175,14 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
     });
   });
 
-  it('folds a full L1 physical order lifecycle with role enforcement and deduplication', () => {
+  it('folds a full eCash physical order lifecycle with role enforcement and deduplication', () => {
     const baseCreated: OrderStepEnvelope = {
       id: 'step-1',
       senderPubkey: buyerPk,
       createdAt: 1000,
       payload: {
         type: 'order_created',
-        orderId: 'ord-l1-1',
+        orderId: 'ord-phys-1',
         listingAddress: listingAddr,
         listingSlug: 'hardware-node-kit',
         listingTitle: 'Hardware Node Kit',
@@ -112,7 +192,7 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         unitPriceGrains: 100_000_000,
         shippingGrains: 10_000_000,
         totalGrains: 210_000_000,
-        rail: 'xsl-l1',
+        rail: 'xsl-ecash',
         shippingZoneId: 'us-tracked',
         shippingZoneName: 'US Tracked',
         shippingAddress: {
@@ -144,21 +224,21 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         createdAt: 1005,
         payload: {
           type: 'order_accepted',
-          orderId: 'ord-l1-1',
-          paymentAddress: merchantAddr,
+          orderId: 'ord-phys-1',
+          ecashMintUrl: 'https://scruple.grownostr.org',
         },
       },
       {
         id: 'step-buyer-premature-complete',
         senderPubkey: buyerPk, // buyer cannot complete before fulfilled!
         createdAt: 1006,
-        payload: { type: 'order_completed', orderId: 'ord-l1-1' },
+        payload: { type: 'order_completed', orderId: 'ord-phys-1' },
       },
       {
         id: 'step-6-complete',
         senderPubkey: buyerPk,
         createdAt: 1060,
-        payload: { type: 'order_completed', orderId: 'ord-l1-1', note: 'Arrived intact!' },
+        payload: { type: 'order_completed', orderId: 'ord-phys-1', note: 'Arrived intact!' },
       },
       {
         id: 'step-2-accept',
@@ -166,8 +246,8 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         createdAt: 1010,
         payload: {
           type: 'order_accepted',
-          orderId: 'ord-l1-1',
-          paymentAddress: merchantAddr,
+          orderId: 'ord-phys-1',
+          ecashMints: ['https://scruple.grownostr.org'],
           estimatedFulfillment: '2 business days',
         },
       },
@@ -177,10 +257,10 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         createdAt: 1020,
         payload: {
           type: 'payment_sent',
-          orderId: 'ord-l1-1',
-          rail: 'xsl-l1',
+          orderId: 'ord-phys-1',
+          rail: 'xsl-ecash',
           amountGrains: 210_000_000,
-          txid,
+          ecashToken,
         },
       },
       {
@@ -189,9 +269,9 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         createdAt: 1030,
         payload: {
           type: 'payment_confirmed',
-          orderId: 'ord-l1-1',
-          txid,
-          confirmations: 2,
+          orderId: 'ord-phys-1',
+          rail: 'xsl-ecash',
+          note: 'Redeemed at mint',
         },
       },
       {
@@ -200,7 +280,7 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         createdAt: 1040,
         payload: {
           type: 'order_fulfilled',
-          orderId: 'ord-l1-1',
+          orderId: 'ord-phys-1',
           carrier: 'DHL Express',
           trackingNumber: 'DHL998877',
           trackingUrl: 'https://dhl.example/track/DHL998877',
@@ -210,9 +290,8 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
 
     const finalBuyer = reduceOrderTimeline(steps, buyerPk)!;
     expect(finalBuyer.status).toBe('completed');
-    expect(finalBuyer.merchantPaymentAddress).toBe(merchantAddr);
-    expect(finalBuyer.paymentTxid).toBe(txid);
-    expect(finalBuyer.paymentConfirmations).toBe(2);
+    expect(finalBuyer.merchantEcashMintUrl).toBe('https://scruple.grownostr.org');
+    expect(finalBuyer.paymentEcashToken).toBe(ecashToken);
     expect(finalBuyer.fulfillment?.carrier).toBe('DHL Express');
     expect(finalBuyer.fulfillment?.trackingNumber).toBe('DHL998877');
     expect(finalBuyer.completedAt).toBe(1060);
@@ -402,7 +481,7 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         unitPriceGrains: 50_000_000,
         shippingGrains: 0,
         totalGrains: 50_000_000,
-        rail: 'xsl-l1',
+        rail: 'xsl-ecash',
       },
     };
 
@@ -421,7 +500,7 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
           id: 'dc-3',
           senderPubkey: merchantPk,
           createdAt: 3020,
-          payload: { type: 'order_accepted', orderId: 'ord-dc-1', paymentAddress: merchantAddr },
+          payload: { type: 'order_accepted', orderId: 'ord-dc-1', ecashMintUrl: 'https://scruple.grownostr.org' },
         },
       ],
       buyerPk,
@@ -595,7 +674,7 @@ describe('Mutual Receipt Reputation & Listing Search/Filter/Sort', () => {
           listingType: 'physical',
           category: 'hardware-electronics',
           priceGrains: 200_000_000,
-          acceptedRails: ['xsl-l1'],
+          acceptedRails: ['xsl-ecash'],
           stock: 3,
           tags: ['mining', 'hardware'],
           publishedAt: 1000,
@@ -613,7 +692,7 @@ describe('Mutual Receipt Reputation & Listing Search/Filter/Sort', () => {
           listingType: 'service',
           category: 'code-review-audit',
           priceGrains: 500_000_000,
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           tags: ['rust', 'security'],
           publishedAt: 2000,
         }),

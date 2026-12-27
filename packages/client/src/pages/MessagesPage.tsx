@@ -7,6 +7,7 @@ import { summarizeExcerpt } from '../lib/content';
 import { formatExactTimestamp, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { merchantPath, messagesPath } from '../lib/routes';
+import { SITE_NAME, usePageSeo } from '../lib/seo';
 import { useAuth } from '../state/AuthContext';
 import { useMarketplace, type DmThread } from '../state/MarketplaceContext';
 import { useHydrateProfiles, useProfile } from '../state/useProfile';
@@ -83,12 +84,20 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
     setSendError(null);
   }, [activePeerPubkey]);
 
+  usePageSeo({
+    title: `Messages — ${SITE_NAME}`,
+    description: 'End-to-end encrypted private messages between buyers and sellers on Scruple Marketplace.',
+    canonicalPath: selectedPeerPubkey ? messagesPath(selectedPeerPubkey) : messagesPath(),
+    robots: 'noindex, nofollow',
+    jsonLd: null,
+  });
+
   const handleStartNewConversation = (e: React.FormEvent) => {
     e.preventDefault();
     setNewPeerError(null);
     const normalized = normalizePubkey(newPeerInput);
     if (!normalized) {
-      setNewPeerError('Enter a valid npub1…, nprofile1…, or 64-character hex public key.');
+      setNewPeerError('Enter a valid account ID (npub1… or 64-character hex key).');
       return;
     }
     setNewPeerInput('');
@@ -127,20 +136,21 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
     }
   };
 
-  // Auth / NIP-44 Guard
+  // Auth / Encryption Guard
   if (!pubkey || !signer || !supportsNip44) {
     return (
       <section className="page-section">
         <div className="container">
           <EmptyState
-            eyebrow="06 / NIP-17 DIRECT MESSAGES"
-            title="Sign in for encrypted messaging"
+            headingAs="h1"
+            eyebrow="06 / PRIVATE MESSAGES"
+            title="Sign in for private messages"
             description={
               !pubkey
-                ? 'Direct messages are protected with NIP-17 / NIP-59 gift wraps (NIP-44 v2 encryption with randomized timestamps and ephemeral wrap keys). Sign in with a NIP-44 capable Nostr signer to open your inbox.'
-                : 'Your active Nostr signer does not support NIP-44 encryption. Switch to a NIP-44 capable extension, remote bunker, or Local Session Keypair to send and decrypt private messages.'
+                ? 'Messages are end-to-end encrypted so only you and the person you are messaging can read them. Sign in to open your inbox.'
+                : 'Your active account signer does not support encrypted messaging. Switch to a supported browser extension, remote signer, or Quick Account to send and read private messages.'
             }
-            actionLabel={pubkey ? 'SWITCH SIGNER →' : 'SIGN IN WITH NOSTR →'}
+            actionLabel={pubkey ? 'SWITCH ACCOUNT →' : 'SIGN IN →'}
             onAction={openAuthModal}
           />
         </div>
@@ -161,13 +171,13 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
         {/* Masthead */}
         <header className="dm-masthead">
           <div>
-            <div className="eyebrow">06 / NIP-17 DIRECT MESSAGES</div>
+            <div className="eyebrow">06 / PRIVATE MESSAGES</div>
             <h1 className="dm-h1">
-              Encrypted <em>Messages</em>
+              Private <em>Messages</em>
             </h1>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <span className="badge badge-olive">NIP-44 · NIP-59 GIFT WRAPS</span>
+            <span className="badge badge-olive">END-TO-END ENCRYPTED</span>
             <span className="badge badge-neutral">
               {dmThreads.length} {dmThreads.length === 1 ? 'THREAD' : 'THREADS'}
             </span>
@@ -198,7 +208,7 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
             {newBoxOpen && (
               <form className="dm-new-box" onSubmit={handleStartNewConversation}>
                 <label htmlFor="dm-new-peer-input" className="field-label">
-                  RECIPIENT NPUB OR 64-HEX PUBKEY
+                  RECIPIENT ACCOUNT ID
                 </label>
                 <div style={{ display: 'flex', gap: '0.4rem' }}>
                   <input
@@ -206,7 +216,7 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                     type="text"
                     className="input input-mono"
                     style={{ padding: '0.45rem 0.6rem', fontSize: '0.76rem' }}
-                    placeholder="npub1… or 64-hex pubkey"
+                    placeholder="npub1… or 64-character hex key"
                     value={newPeerInput}
                     onChange={(e) => {
                       setNewPeerInput(e.target.value);
@@ -294,8 +304,8 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                     {privateLoaded ? 'NO CONVERSATIONS YET' : 'DECRYPTING INBOX…'}
                   </div>
                   <p className="field-hint" style={{ margin: 0 }}>
-                    Click <strong>+ NEW MESSAGE</strong> above to message any Nostr pubkey, or
-                    select <strong>Message Merchant</strong> on any listing or order.
+                    Click <strong>+ NEW MESSAGE</strong> above to start a conversation, or select{' '}
+                    <strong>Message Seller</strong> on any listing or order.
                   </p>
                 </div>
               )}
@@ -322,8 +332,8 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                   Select a conversation
                 </h2>
                 <p className="muted" style={{ maxWidth: '44ch', fontSize: '0.93rem' }}>
-                  Choose a thread from the sidebar or start a new NIP-17 encrypted message with any
-                  merchant or buyer.
+                  Choose a thread from the sidebar or start a new encrypted message with any buyer
+                  or seller.
                 </p>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap', justifyContent: 'center' }}>
                   {dmThreads.length > 0 && (
@@ -389,14 +399,19 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                    <span className="badge badge-olive">NIP-44 / NIP-59 E2EE</span>
-                    <button
-                      type="button"
+                    <span className="badge badge-olive">END-TO-END ENCRYPTED</span>
+                    <a
+                      href={merchantPath(activePeerPubkey)}
                       className="btn btn-xs btn-ghost"
-                      onClick={() => onNavigate(merchantPath(activePeerPubkey))}
+                      onClick={(e) => {
+                        if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                          return;
+                        e.preventDefault();
+                        onNavigate(merchantPath(activePeerPubkey));
+                      }}
                     >
                       VIEW STOREFRONT →
-                    </button>
+                    </a>
                   </div>
                 </div>
 
@@ -408,12 +423,10 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                       style={{ margin: 'auto', maxWidth: '52ch' }}
                     >
                       <div className="mono-label" style={{ color: 'var(--olive)', marginBottom: '0.25rem' }}>
-                        NEW NIP-17 ENCRYPTED CHANNEL
+                        PRIVATE ENCRYPTED CONVERSATION
                       </div>
-                      Messages sent to <strong>{activePeerName}</strong> are sealed inside{' '}
-                      <code className="inline-code">kind: 13</code> and wrapped with random
-                      ephemeral keys (<code className="inline-code">kind: 1059</code>). Only you and
-                      the recipient can read them.
+                      Messages sent to <strong>{activePeerName}</strong> are end-to-end encrypted
+                      before leaving your device. Only you and the recipient can read them.
                     </div>
                   ) : (
                     activeThread.messages.map((msg) => (
@@ -459,11 +472,11 @@ export const MessagesPage: React.FC<MessagesPageProps> = ({
                       disabled={sending || !draft.trim()}
                       onClick={() => void handleSend()}
                     >
-                      {sending ? 'SEALING…' : 'SEND →'}
+                      {sending ? 'SENDING…' : 'SEND →'}
                     </button>
                   </div>
                   <div className="mono-micro muted" style={{ marginTop: '0.45rem' }}>
-                    ENTER TO SEND · SHIFT+ENTER FOR NEWLINE · END-TO-END ENCRYPTED VIA NIP-59
+                    ENTER TO SEND · SHIFT+ENTER FOR NEWLINE · END-TO-END ENCRYPTED
                   </div>
                 </div>
               </>

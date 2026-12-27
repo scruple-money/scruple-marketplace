@@ -89,15 +89,21 @@ describe('Nostr Utilities & Marketplace Constants', () => {
     expect(del.tags).toContainEqual(['k', '30402']);
   });
 
-  it('defines clean physical and digital/service marketplace taxonomy', () => {
-    expect(SCRUPLE_RAILS).toEqual(['xsl-l1', 'xsl-ecash']);
+  it('defines diverse 30-category physical and digital/service taxonomy with eCash-only settlement', () => {
+    expect(SCRUPLE_RAILS).toEqual(['xsl-ecash']);
     expect(LISTING_TYPES).toEqual(['physical', 'digital', 'service']);
     expect(LISTING_STATUSES).toEqual(['active', 'paused', 'sold']);
     expect(PHYSICAL_CONDITIONS).toEqual(['new', 'like-new', 'used', 'handmade']);
-    expect(MARKETPLACE_CATEGORIES).toHaveLength(12);
-    expect(getCategoriesByGroup('physical')).toHaveLength(6);
-    expect(getCategoriesByGroup('digital-service')).toHaveLength(6);
+    expect(MARKETPLACE_CATEGORIES).toHaveLength(30);
+    expect(getCategoriesByGroup('physical')).toHaveLength(15);
+    expect(getCategoriesByGroup('digital-service')).toHaveLength(15);
+    // All 12 original slugs remain backward-compatible + new diverse categories exist
+    expect(getCategoryBySlug('hardware-electronics')?.name).toBe('Electronics & Hardware');
+    expect(getCategoryBySlug('food-coffee-tea')?.group).toBe('physical');
+    expect(getCategoryBySlug('crafts-handmade')?.group).toBe('physical');
     expect(getCategoryBySlug('code-review-audit')?.group).toBe('digital-service');
+    expect(getCategoryBySlug('ai-automation')?.group).toBe('digital-service');
+    expect(getCategoryBySlug('software-templates')?.group).toBe('digital-service');
     expect(REVIEW_TAGS.length).toBeGreaterThanOrEqual(10);
   });
 });
@@ -122,7 +128,7 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
       shippingPolicy: 'Ships within 48h via tracked parcel.',
       returnPolicy: '14-day replacement for DOA units.',
       responseTime: 'Within 12 hours',
-      acceptedRails: ['xsl-l1', 'xsl-ecash'],
+      acceptedRails: ['xsl-ecash'],
       xslAddress: merchantAddr,
       ecashMints: ['https://scruple.grownostr.org/'],
       website: 'https://scruple.money',
@@ -133,11 +139,11 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
     expect(parsed).not.toBeNull();
     expect(parsed!.stallId).toBe('workshop');
     expect(parsed!.name).toBe('Apothecary Hardware Works');
-    expect(parsed!.acceptedRails).toEqual(['xsl-l1', 'xsl-ecash']);
+    expect(parsed!.acceptedRails).toEqual(['xsl-ecash']);
     expect(parsed!.xslAddress).toBe(merchantAddr);
     expect(parsed!.ecashMints).toEqual(['https://scruple.grownostr.org']);
 
-    // NIP-15 JSON interop fallback
+    // NIP-15 JSON interop fallback (defaults to xsl-ecash)
     const nip15 = finalizeEvent(
       {
         kind: NOSTR_KINDS.MERCHANT_STALL,
@@ -150,9 +156,50 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
     const parsedNip15 = parseStallEvent(nip15);
     expect(parsedNip15?.name).toBe('Legacy NIP-15 Shop');
     expect(parsedNip15?.description).toBe('Hello Nostr');
+    expect(parsedNip15?.acceptedRails).toEqual(['xsl-ecash']);
+
+    // L1-only stall event is rejected by parser; dual-rail legacy event normalizes to xsl-ecash
+    const l1OnlyStall = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.MERCHANT_STALL,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['d', 'l1-shop'],
+          ['name', 'L1 Only Shop'],
+          ['rail', 'xsl-l1'],
+        ],
+        content: 'L1 only',
+      },
+      merchantSk,
+    );
+    expect(parseStallEvent(l1OnlyStall)).toBeNull();
+
+    const dualRailStall = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.MERCHANT_STALL,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['d', 'dual-shop'],
+          ['name', 'Legacy Dual Rail Shop'],
+          ['rail', 'xsl-l1'],
+          ['rail', 'xsl-ecash'],
+        ],
+        content: 'Dual rail',
+      },
+      merchantSk,
+    );
+    expect(parseStallEvent(dualRailStall)?.acceptedRails).toEqual(['xsl-ecash']);
 
     expect(validateStallInput({ name: 'X' }).ok).toBe(false);
     expect(validateStallInput({ name: 'Good Shop', xslAddress: 'not-an-address' }).ok).toBe(false);
+    const l1StallValidation = validateStallInput({
+      name: 'Good Shop',
+      acceptedRails: ['xsl-l1' as unknown as 'xsl-ecash'],
+    });
+    expect(l1StallValidation).toEqual({
+      ok: false,
+      error: 'Scruple Marketplace accepts eCash payments only.',
+    });
   });
 
   it('builds and parses physical & digital/service MarketplaceListings (kind: 30402)', () => {
@@ -164,7 +211,7 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
       listingType: 'physical',
       category: 'hardware-electronics',
       priceGrains: 125_000_000, // 1.25 XSL
-      acceptedRails: ['xsl-l1', 'xsl-ecash'],
+      acceptedRails: ['xsl-ecash'],
       status: 'active',
       stock: 8,
       condition: 'new',
@@ -229,7 +276,7 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
       listingType: 'service',
       category: 'code-review-audit',
       priceGrains: 500_000_000, // 5 XSL
-      acceptedRails: ['xsl-l1', 'xsl-ecash'],
+      acceptedRails: ['xsl-ecash'],
       turnaround: '5 business days',
       deliverables: ['Signed PDF audit report', 'Reproduction PoC tests', 'Follow-up re-review'],
       requirements: 'Share repository commit hash and target build flags.',
@@ -256,9 +303,43 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
     );
     const parsedExt = parseListingEvent(externalNip99);
     expect(parsedExt?.priceGrains).toBe(75_000_000);
-    expect(parsedExt?.acceptedRails).toEqual(['xsl-l1']);
+    expect(parsedExt?.acceptedRails).toEqual(['xsl-ecash']);
 
-    // Validation catches bad inputs
+    // L1-only listing event rejected by parser; legacy dual-rail listing normalizes to xsl-ecash
+    const l1OnlyListing = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.LISTING,
+        created_at: 1700000100,
+        tags: [
+          ['d', 'l1-only-item'],
+          ['title', 'L1 Only Item'],
+          ['price', '1.0', 'XSL'],
+          ['rail', 'xsl-l1'],
+        ],
+        content: 'L1 only',
+      },
+      merchantSk,
+    );
+    expect(parseListingEvent(l1OnlyListing)).toBeNull();
+
+    const dualRailListing = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.LISTING,
+        created_at: 1700000100,
+        tags: [
+          ['d', 'dual-rail-item'],
+          ['title', 'Legacy Dual Rail Item'],
+          ['price', '1.0', 'XSL'],
+          ['rail', 'xsl-l1'],
+          ['rail', 'xsl-ecash'],
+        ],
+        content: 'Legacy dual rail',
+      },
+      merchantSk,
+    );
+    expect(parseListingEvent(dualRailListing)?.acceptedRails).toEqual(['xsl-ecash']);
+
+    // Validation catches bad inputs including non-eCash rails
     expect(
       validateListingInput({
         slug: 'bad slug!',
@@ -267,7 +348,7 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
         listingType: 'physical',
         category: 'home-goods',
         priceGrains: 1000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
       }).ok,
     ).toBe(false);
     expect(
@@ -278,9 +359,23 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
         listingType: 'physical',
         category: 'nonexistent-category',
         priceGrains: 1000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
       }).ok,
     ).toBe(false);
+    expect(
+      validateListingInput({
+        slug: 'l1-rejected',
+        title: 'Valid Title',
+        description: 'desc',
+        listingType: 'physical',
+        category: 'food-coffee-tea',
+        priceGrains: 1000,
+        acceptedRails: ['xsl-l1' as unknown as 'xsl-ecash'],
+      }),
+    ).toEqual({
+      ok: false,
+      error: 'Scruple Marketplace accepts eCash payments only.',
+    });
   });
 
   it('enforces privacy invariants on OrderReceipt (kind: 30403) and parses Reviews (30404) & Replies (30405)', () => {

@@ -49,6 +49,7 @@ import {
 import { createMcpHandler, MCP_MOUNT_PATH } from './mcp-server.js';
 import { ModerationService } from './moderation-service.js';
 import { injectDynamicOgMeta } from './og-meta.js';
+import { createSeoRouter } from './seo-routes.js';
 
 export { createAdminRouter, type AdminRouterOptions } from './admin-router.js';
 export {
@@ -126,10 +127,18 @@ export {
 } from './moderation-service.js';
 export {
   DEFAULT_PUBLIC_ORIGIN,
+  SEO_JSONLD_SCRIPT_ID,
+  SITE_NAME,
   injectDynamicOgMeta,
   resolveDynamicOgMetadata,
   type OgMetadata,
 } from './og-meta.js';
+export {
+  buildRobotsTxt,
+  buildSitemapXml,
+  createSeoRouter,
+  type SeoRouterOptions,
+} from './seo-routes.js';
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -639,7 +648,7 @@ export async function createMarketplaceServer(
     relayDescription:
       options.relayOptions?.relayDescription ??
       (env.RELAY_DESCRIPTION?.trim() ||
-        'Non-custodial Nostr marketplace relay for physical goods and fixed digital services settled in Scruple (XSL / ℈) over L1 and SIP-0002 eCash.'),
+        'Peer-to-peer marketplace for physical goods, digital products, and fixed-price services paid directly in Scruple eCash (XSL).'),
     relayPubkey: options.relayOptions?.relayPubkey ?? (env.RELAY_PUBKEY?.trim() || undefined),
     relayContact: options.relayOptions?.relayContact ?? (env.RELAY_CONTACT?.trim() || undefined),
     publicUrl: configuredPublicUrl ?? httpUrl,
@@ -746,6 +755,12 @@ export async function createMarketplaceServer(
     corsOrigin,
   });
 
+  const seoRouter = createSeoRouter({
+    db,
+    resolvePublicOrigin: (req) =>
+      resolveRequestPublicOrigin(req, configuredPublicUrl, httpUrl),
+  });
+
   const staticHandler = createStaticSpaHandler(clientDistDir, {
     publicUrl: configuredPublicUrl,
     fallbackOrigin: httpUrl,
@@ -761,19 +776,23 @@ export async function createMarketplaceServer(
     if (await mcpHandler(req, res)) {
       return;
     }
-    // 3. Nostr Auth, Merchant Submissions & Admin Moderation REST API (`/api/auth/*`, `/api/dev/claim-admin`, `/api/submissions/mine`, `/api/admin/*`)
+    // 3. Crawlability routes (`/robots.txt`, `/sitemap.xml`)
+    if (await seoRouter(req, res)) {
+      return;
+    }
+    // 4. Nostr Auth, Merchant Submissions & Admin Moderation REST API (`/api/auth/*`, `/api/dev/claim-admin`, `/api/submissions/mine`, `/api/admin/*`)
     if (await adminRouter(req, res)) {
       return;
     }
-    // 4. Non-custodial public & chain verification HTTP API (`/api/*`)
+    // 5. Non-custodial public & chain verification HTTP API (`/api/*`)
     if (await apiRouter(req, res)) {
       return;
     }
-    // 5. Blossom media server (`/media/*`, BUD-01/02/11/12)
+    // 6. Blossom media server (`/media/*`, BUD-01/02/11/12)
     if (blossom.enabled && (await blossom.handleHttp(req, res))) {
       return;
     }
-    // 6. Built SPA client static files + history fallback with dynamic OG metadata injection
+    // 7. Built SPA client static files + history fallback with dynamic SEO & JSON-LD injection
     await staticHandler(req, res);
   };
 

@@ -268,7 +268,7 @@ describe('Pre-Moderation, Admin Nostr Auth, Scoped API Keys & Streamable HTTP MC
         listingType: 'physical',
         category: 'hardware-electronics',
         priceGrains: 1_200_000_000,
-        acceptedRails: ['xsl-l1', 'xsl-ecash'],
+        acceptedRails: ['xsl-ecash'],
       }),
       merchantSk,
     ) as unknown as NostrEvent;
@@ -711,7 +711,7 @@ describe('Pre-Moderation, Admin Nostr Auth, Scoped API Keys & Streamable HTTP MC
         listingType: 'physical',
         category: 'hardware-electronics',
         priceGrains: 900_000_000,
-        acceptedRails: ['xsl-l1', 'xsl-ecash'],
+        acceptedRails: ['xsl-ecash'],
       }),
       goodMerchantSk,
     ) as unknown as NostrEvent;
@@ -952,7 +952,7 @@ describe('Pre-Moderation, Admin Nostr Auth, Scoped API Keys & Streamable HTTP MC
         listingType: 'digital',
         category: 'digital-downloads',
         priceGrains: 100_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
       }),
       spamMerchantSk,
     ) as unknown as NostrEvent;
@@ -1156,7 +1156,7 @@ describe('Pre-Moderation, Admin Nostr Auth, Scoped API Keys & Streamable HTTP MC
         listingType: 'physical',
         category: 'books-print',
         priceGrains: 500_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
       }),
       merchantSk,
     ) as unknown as NostrEvent;

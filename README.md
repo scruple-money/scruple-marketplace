@@ -5,17 +5,17 @@
 [![Node.js 22.13+](https://img.shields.io/badge/node-22.13%2B-339933.svg)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](tsconfig.base.json)
 [![Nostr](https://img.shields.io/badge/Nostr-NIP--01%20%7C%2042%20%7C%2050%20%7C%2059%20%7C%2099-8b5cf6.svg)](docs/architecture.md)
-[![Scruple Rails](https://img.shields.io/badge/Scruple-L1%20%2B%20SIP--0002%20eCash-a83a1e.svg)](https://scruple.money)
+[![Scruple eCash](https://img.shields.io/badge/Scruple-eCash%20Only-a83a1e.svg)](https://scruple.money)
 [![MCP 2025-03-26](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2Fmcp-4a5434.svg)](#native-streamable-http-mcp-server-mcp)
 [![Non-Custodial](https://img.shields.io/badge/custody-zero%20escrow%20%2F%20non--custodial-17140d.svg)](SECURITY.md)
 
 [Architecture](docs/architecture.md) · [Quickstart](#quickstart-local-development) · [Nostr Protocol](#nostr-protocol-summary) · [Non-Custodial Payments](#non-custodial-payment-flows) · [Moderation & MCP](#native-streamable-http-mcp-server-mcp) · [Deployment](#deployment) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
 
-**Scruple Marketplace** (`marketplace.scruple.money`) is an open-source, strictly **non-custodial Nostr marketplace** connecting buyers and merchants of physical goods, digital products, and fixed-scope technical services settled directly peer-to-peer in [Scruple](https://scruple.money) (`XSL` / `℈`) over **Scruple Layer 1** and **SIP-0002 Post-Quantum Federated eCash**.
+**Scruple Marketplace** (`marketplace.scruple.money`) is an open-source, strictly **non-custodial Nostr marketplace** connecting buyers and merchants of physical goods, digital products, and fixed-price services across **30 diverse categories**, settled exclusively peer-to-peer with **Scruple eCash** (`XSL` / `℈`).
 
-- **Zero Custody, Zero Platform Fees, Zero Escrow Risk:** The server holds **no private keys, no user funds, and no wallet state**. Buyers pay merchants directly using BIP-350 Bech32m L1 addresses (`xsl1p…`) or unconditional SIP-0002 `scashA…` bearer tokens, verified client-side and via the read-only `/api/chain/*` verifier.
-- **Open-Read Nostr Catalog (`NIP-01 / 09 / 11 / 42 / 50 / 59 / 70 / 99`):** Anyone can browse, full-text search (SQLite FTS5 `NIP-50`), filter by physical goods vs. digital/fixed services, and inspect merchant stalls and reviews with zero paywall and no sign-in required.
-- **End-to-End Encrypted Order Workbench (`NIP-59` + `NIP-17`):** Shipping addresses, project briefs, Scruple payment addresses, L1 txids, `scashA…` bearer tokens, tracking numbers, and direct messages travel exclusively inside `NIP-59` gift wraps (`kind: 1059`), isolated strictly to `#p == authed_pubkey` on the relay and never indexed into FTS5.
+- **eCash-Only, Zero Custody, Zero Platform Fees:** The server holds **no private keys, no user funds, and no wallet state**. Buyers pay merchants directly using unconditional Scruple eCash bearer tokens (`scashA…`, default mainnet mint `https://scruple.grownostr.org`), verified client-side with BLAKE3 integrity checks and enforced across the shared schema and relay write gate.
+- **30 Diverse Categories & Open-Read Nostr Catalog (`NIP-01 / 09 / 11 / 42 / 50 / 59 / 70 / 99`):** Browse 15 physical goods categories and 15 digital/service categories, run instant full-text search (SQLite FTS5 `NIP-50`), and inspect merchant stalls and reviews with zero paywall and no sign-in required.
+- **End-to-End Encrypted Order Workbench (`NIP-59` + `NIP-17`):** Shipping addresses, project briefs, preferred eCash mint URLs, `scashA…` bearer tokens, tracking numbers, and direct messages travel exclusively inside `NIP-59` gift wraps (`kind: 1059`), isolated strictly to `#p == authed_pubkey` on the relay and never indexed into FTS5.
 - **Mutually Verified Reputation:** Public `kind: 30403` order completion receipts are strictly privacy-preserving (zero amounts, addresses, or txids) and unlock **Verified Purchase** badges on `kind: 30404` reviews only when both buyer and merchant publish matching receipts.
 - **Strict Zero Auto-Posting Pre-Moderation & Native Agent MCP (`/mcp`):** New and edited `kind: 30402` listings are held in `pending` review (`pending-review:`)—invisible to public reads, NIP-50 FTS5 search, live WebSocket fanout, and Open Graph `<meta>` tags—until explicitly approved by a Nostr-authenticated admin (`/admin`), a scoped Bearer API key (`smk_…`), or a personal AI moderation agent over native **Streamable HTTP MCP (2025-03-26)** at `POST /mcp`.
 - **Built-In Blossom Media Server (`BUD-01 / 02 / 11 / 12`):** Listing photography, merchant avatars, and storefront banners are served from `/media/*` with SHA-256 content addressing, HTTP Range support, and signed `kind: 24242` uploads.
@@ -79,7 +79,7 @@ npm run dev:client
 Open **http://localhost:5173** in your browser:
 1. Browse and search the seeded catalog immediately without signing in.
 2. Sign in via a **NIP-07** browser extension (`window.nostr`), a **NIP-46 `bunker://`** remote signer, or generate an instant **Local Session Keypair** right in the Auth modal.
-3. Place a private encrypted order (`kind: 1420` inside `kind: 1059`), settle over **Scruple L1** or **SIP-0002 eCash**, or submit a storefront (`kind: 30017`) and listing (`kind: 30402`) from `/sell`.
+3. Place a private encrypted order (`kind: 1420` inside `kind: 1059`), settle directly with **Scruple eCash**, or submit a storefront (`kind: 30017`) and listing (`kind: 30402`) from `/sell`.
 4. Open **`/admin`** (in local dev with `ADMIN_PUBKEYS` unset, click **Claim Local Admin Access**) to review the moderation queue, approve/reject submissions, and mint scoped `smk_…` agent keys for `/mcp`.
 
 > **Offline L1 Mock Testing:** When `NODE_ENV !== 'production'` and `SCRUPLE_CHAIN_BACKEND=mock`, you can register deterministic simulated L1 transactions via `POST /api/dev/mock-tx` and verify them via `GET /api/chain/tx/:txid` or `GET /api/chain/address/:address`. Both `/api/dev/mock-tx` and `/api/dev/claim-admin` unconditionally return `403` in production.
@@ -98,33 +98,30 @@ Open **http://localhost:5173** in your browser:
 | `22242` | Relay Auth | Ephemeral (NIP-42) | Required for all writes and reading `kind: 1059` |
 | `24242` | Blossom Auth | Ephemeral (BUD-11) | Signed media upload & deletion authorization |
 | `27235` | HTTP Auth | Ephemeral (NIP-98) | Zero-password admin & merchant HTTP session verification |
-| `30017` | Merchant Stall | Addressable (`d`), Public | Storefront info, policies, default L1 address & eCash mints |
-| `30402` | Listing (NIP-99) | Addressable (`d`), **Pre-Moderated** | Physical goods, digital products & fixed services priced in exact `price_grains` |
+| `30017` | Merchant Stall | Addressable (`d`), Public | Storefront info, policies & accepted eCash mints (`xsl-ecash` only) |
+| `30402` | Listing (NIP-99) | Addressable (`d`), **Pre-Moderated** | Physical goods, digital products & fixed services across 30 categories priced in exact `price_grains` (`xsl-ecash` only) |
 | `30403` | Order Receipt | Addressable (`d`), Public | Privacy-preserving mutual completion proof (**zero amounts, addresses, or txids**) |
 | `30404` | Review / Dispute | Addressable (`d`), Public | 1–5 star rating, sentiment, curated tags & review text |
 | `30405` | Review Reply | Addressable (`d`), Public | Merchant public response to a buyer review |
 
 ---
 
-## Non-Custodial Payment Flows
+## Non-Custodial Payment Flow (Scruple eCash Only)
 
-Scruple uses atomic **grains** (`1 XSL` = `1 ℈` = `100,000,000 grains`; L1 dust floor `5,000 grains` = `0.00005 XSL`):
+Scruple Marketplace settles **exclusively in Scruple eCash** (`xsl-ecash`) using atomic **grains** (`1 XSL` = `1 ℈` = `100,000,000 grains`):
 
-1. **Scruple Layer 1 (`xsl-l1`):**
-   - Merchant accepts the encrypted order and provides a BIP-350 Bech32m address (`xsl1p…`).
-   - Buyer scans the `scruple:<address>?amount=<xsl>` QR code or sends directly from their own wallet, then submits the 64-hex `txid` inside a NIP-59 `payment_sent` step.
-   - Both parties verify the transaction's outputs, confirmation count, and double-spend status read-only via `GET /api/chain/tx/:txid` (proxying `explorer.scruple.money` or an optional local Scruple full node).
-2. **SIP-0002 Post-Quantum eCash (`xsl-ecash`):**
-   - Buyer mints/exports an unconditional bearer `scashA…` token from a mutually trusted federation (default mainnet mint `https://scruple.grownostr.org`) using `scruple-cash send` and sends it encrypted inside the NIP-59 `payment_sent` step.
-   - The client validates the 4-byte BLAKE3 integrity checksum, note count, and total grain value locally without exposing secrets to the relay.
-   - Merchant immediately swaps-on-receipt via `scruple-cash receive <token>` and marks payment confirmed.
+1. **Merchant Accepts Order:** The merchant accepts the encrypted order (`order_accepted`) and confirms their preferred eCash mint URL(s) (default mainnet mint `https://scruple.grownostr.org`).
+2. **Buyer Sends Bearer Token:** The buyer exports an unconditional bearer `scashA…` token using `scruple-cash send` and sends it encrypted inside the private `payment_sent` step. The shared protocol validates the 4-byte BLAKE3 checksum, bearer status (`validateBearerScashToken`), note count, and total grain value locally without exposing secrets to the relay.
+3. **Merchant Claims Immediately:** The merchant claims the token directly into their own wallet via QR code or `scruple-cash receive <token>` (swap-on-receipt) and marks payment confirmed.
+
+Relay and shared schema validation reject any `kind: 30402` listing, `kind: 30017` stall, or `kind: 1420` order step specifying `xsl-l1` or any non-eCash payment rail.
 
 ---
 
 ## HTTP API Reference (`/api/*`)
 
-### Public & Chain Verification Endpoints
-- `GET /api/config` — Public client runtime configuration (relay URL, Blossom URL & limits, Scruple network, default eCash mints, explorer URL, profile relays, 12 marketplace categories, currency constants, live `moderationPolicy`, `mcpEndpoint: "/mcp"`, `adminConfigured`).
+### Public & Utility Endpoints
+- `GET /api/config` — Public client runtime configuration (relay URL, Blossom URL & limits, Scruple network, default eCash mints, explorer URL, profile relays, 30 marketplace categories, currency constants, live `moderationPolicy`, `mcpEndpoint: "/mcp"`, `adminConfigured`).
 - `GET /api/health` — Live relay stats (`connectedClients`, `storedEvents`, `activeListings`), Blossom blob count, and read-only L1 chain reachability/height.
 - `GET /api/chain/tx/:txid` — Read-only L1 transaction verification with short TTL caching (5s mempool/unfound, 60s confirmed).
 - `GET /api/chain/address/:address` — Read-only Bech32m/legacy address validation and recent received outputs check.

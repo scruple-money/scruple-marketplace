@@ -3,7 +3,6 @@ import {
   filterAndSortListings,
   getCategoryBySlug,
   isListingType,
-  isScrupleRail,
   isValidCategorySlug,
   parseXslToSafeGrains,
   SCRUPLE_SYMBOL,
@@ -20,7 +19,14 @@ import { EmptyState } from '../components/EmptyState';
 import { ListingCard } from '../components/ListingCard';
 import { formatCount } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
-import { sellPath, useRoute } from '../lib/routes';
+import { browsePath, sellPath, useRoute } from '../lib/routes';
+import {
+  buildWebsiteJsonLd,
+  DEFAULT_DESCRIPTION,
+  DEFAULT_TITLE,
+  SITE_NAME,
+  usePageSeo,
+} from '../lib/seo';
 import { useMarketplace } from '../state/MarketplaceContext';
 import { useHydrateProfiles } from '../state/useProfile';
 
@@ -32,7 +38,24 @@ const SORT_LABELS: ReadonlyArray<{ value: ListingSortOption; label: string }> = 
   { value: 'most_reviewed', label: 'Most Reviewed' },
 ];
 
-export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ onNavigate }) => {
+const TYPE_SEO_TITLE: Record<'physical' | 'digital' | 'service', string> = {
+  physical: `Physical Goods — ${SITE_NAME}`,
+  digital: `Digital Products — ${SITE_NAME}`,
+  service: `Fixed Services — ${SITE_NAME}`,
+};
+
+const TYPE_SEO_DESCRIPTION: Record<'physical' | 'digital' | 'service', string> = {
+  physical:
+    'Shop physical goods paid directly with Scruple eCash. Encrypted shipping checkout and verified buyer reviews.',
+  digital:
+    'Browse digital products and downloads paid directly with Scruple eCash for instant delivery.',
+  service:
+    'Hire fixed-price services paid directly with Scruple eCash. Clear deliverables, direct payments, and verified reviews.',
+};
+
+export const BrowsePage: React.FC<{
+  onNavigate: (path: string, options?: { replace?: boolean; scroll?: boolean }) => void;
+}> = ({ onNavigate }) => {
   const { route } = useRoute();
   const {
     listings,
@@ -58,35 +81,158 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
       route.name === 'browse' && isValidCategorySlug(route.category)
         ? route.category
         : 'all',
-    rail: route.name === 'browse' && isScrupleRail(route.rail) ? route.rail : 'all',
+    tag: route.name === 'browse' && route.tag ? route.tag : null,
   }));
   const [sort, setSort] = useState<ListingSortOption>('newest');
   const [remoteSearching, setRemoteSearching] = useState(false);
   const [remoteMatches, setRemoteMatches] = useState<MarketplaceListing[]>([]);
+  const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
-  const lastUrlSyncRef = useRef('');
+  const lastUrlSyncRef = useRef(
+    route.name === 'browse'
+      ? browsePath({
+          query: route.query,
+          category: route.category,
+          type: route.type,
+          tag: route.tag,
+        })
+      : '/',
+  );
 
-  // Sync URL query params when navigated externally (e.g. clicking category breadcrumb)
+  // Sync URL query params -> local state when navigated externally (back/forward, links, header Home)
   useEffect(() => {
     if (route.name !== 'browse') return;
-    const key = `${route.query ?? ''}|${route.category ?? ''}|${route.type ?? ''}|${route.rail ?? ''}`;
-    if (key === lastUrlSyncRef.current) return;
-    lastUrlSyncRef.current = key;
+    const incomingUrl = browsePath({
+      query: route.query,
+      category: route.category,
+      type: route.type,
+      tag: route.tag,
+    });
+    if (incomingUrl === lastUrlSyncRef.current) return;
+    lastUrlSyncRef.current = incomingUrl;
 
-    if (route.query !== undefined) {
-      setQueryText(route.query);
-    }
-    if (route.category !== undefined || route.type !== undefined || route.rail !== undefined) {
-      setFilters((prev) => ({
-        ...prev,
-        listingType: isListingType(route.type) ? route.type : prev.listingType,
-        category: isValidCategorySlug(route.category) ? route.category : prev.category,
-        rail: isScrupleRail(route.rail) ? route.rail : prev.rail,
-      }));
-    }
+    setQueryText(route.query ?? '');
+    setFilters((prev) => ({
+      ...prev,
+      listingType: isListingType(route.type) ? route.type : 'all',
+      category: isValidCategorySlug(route.category) ? route.category : 'all',
+      tag: route.tag ?? null,
+    }));
   }, [route]);
 
-  // Debounced NIP-50 relay search when query >= 2 chars
+  // Sync local filter/search state -> URL search params bidirectionally (?q=, ?category=, ?type=, ?tag=)
+  useEffect(() => {
+    if (route.name !== 'browse') return;
+    const targetUrl = browsePath({
+      query: queryText.trim() || undefined,
+      category: filters.category,
+      type: filters.listingType,
+      tag: filters.tag,
+    });
+    if (targetUrl === lastUrlSyncRef.current) return;
+
+    const currentQuery = route.query ?? '';
+    const onlyQueryChanged =
+      queryText.trim() !== currentQuery.trim() &&
+      (isValidCategorySlug(route.category) ? route.category : 'all') === filters.category &&
+      (isListingType(route.type) ? route.type : 'all') === filters.listingType &&
+      (route.tag ?? null) === filters.tag;
+
+    if (onlyQueryChanged) {
+      const timer = window.setTimeout(() => {
+        lastUrlSyncRef.current = targetUrl;
+        onNavigate(targetUrl, { replace: true, scroll: false });
+      }, 180);
+      return () => window.clearTimeout(timer);
+    }
+
+    lastUrlSyncRef.current = targetUrl;
+    onNavigate(targetUrl, { replace: true, scroll: false });
+  }, [route, queryText, filters.category, filters.listingType, filters.tag, onNavigate]);
+
+  // Escape & body scroll lock for mobile filter drawer
+  useEffect(() => {
+    if (!mobileFilterOpen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileFilterOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mobileFilterOpen]);
+
+  // Dynamic SEO metadata + WebSite SearchAction JSON-LD
+  const seoMeta = useMemo(() => {
+    const trimmedQ = queryText.trim();
+    const activeCat = filters.category !== 'all' ? getCategoryBySlug(filters.category) : null;
+    const canonicalPath = browsePath({
+      query: trimmedQ || undefined,
+      category: filters.category,
+      type: filters.listingType,
+      tag: filters.tag,
+    });
+
+    if (trimmedQ) {
+      return {
+        title: `"${trimmedQ}" — Search Results | ${SITE_NAME}`,
+        description: `Search results for "${trimmedQ}" on ${SITE_NAME}. Buy physical goods, digital products, and fixed-price services directly with Scruple eCash.`,
+        canonicalPath,
+      };
+    }
+
+    if (activeCat) {
+      return {
+        title: `${activeCat.name} — ${SITE_NAME}`,
+        description: `${activeCat.description} Buy and sell directly with Scruple eCash on ${SITE_NAME}.`,
+        canonicalPath,
+      };
+    }
+
+    if (filters.listingType !== 'all') {
+      return {
+        title: TYPE_SEO_TITLE[filters.listingType],
+        description: TYPE_SEO_DESCRIPTION[filters.listingType],
+        canonicalPath,
+      };
+    }
+
+    if (filters.tag) {
+      return {
+        title: `#${filters.tag} — ${SITE_NAME}`,
+        description: `Browse #${filters.tag} listings on ${SITE_NAME}. Buy and sell goods and services directly with Scruple eCash.`,
+        canonicalPath,
+      };
+    }
+
+    return {
+      title: DEFAULT_TITLE,
+      description: DEFAULT_DESCRIPTION,
+      canonicalPath: '/',
+    };
+  }, [queryText, filters.category, filters.listingType, filters.tag]);
+
+  const websiteJsonLd = useMemo(() => buildWebsiteJsonLd(), []);
+
+  usePageSeo({
+    title: seoMeta.title,
+    description: seoMeta.description,
+    canonicalPath: seoMeta.canonicalPath,
+    robots: 'index, follow',
+    ogType: 'website',
+    jsonLd: websiteJsonLd,
+  });
+
+  const goLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigate(path);
+  };
+
+  // Debounced remote search when query >= 2 chars
   useEffect(() => {
     const trimmed = queryText.trim();
     if (trimmed.length < 2) {
@@ -116,7 +262,7 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
     };
   }, [queryText, searchListingsRemote]);
 
-  // Merge live relay listings with any extra NIP-50 remote hits
+  // Merge live listings with any extra remote search hits
   const combinedListings = useMemo(() => {
     if (remoteMatches.length === 0) return listings;
     const byAddr = new Map<string, MarketplaceListing>();
@@ -176,7 +322,18 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
     return counts;
   }, [activeListings]);
 
-  // Popular tags for quick discovery chips
+  // Populated categories for mobile quick-pill swipe bar
+  const populatedCategories = useMemo(() => {
+    const items: Array<{ slug: string; name: string; count: number }> = [];
+    for (const [slug, count] of categoryCounts.entries()) {
+      if (count <= 0) continue;
+      const cat = getCategoryBySlug(slug);
+      if (cat) items.push({ slug: cat.slug, name: cat.name, count });
+    }
+    return items.sort((a, b) => (b.count !== a.count ? b.count - a.count : a.name.localeCompare(b.name)));
+  }, [categoryCounts]);
+
+  // Popular tags for desktop quick discovery chips
   const popularTags = useMemo(() => {
     const freq = new Map<string, number>();
     for (const l of activeListings) {
@@ -241,7 +398,6 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
           query: queryText,
           listingType: filters.listingType,
           category: filters.category,
-          rail: filters.rail,
           minGrains,
           maxGrains,
           minRating: filters.minRating,
@@ -254,16 +410,18 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
     [combinedListings, queryText, filters, minGrains, maxGrains, sort, searchContext],
   );
 
-  const hasActiveFilters =
-    queryText.trim().length > 0 ||
-    filters.listingType !== 'all' ||
-    filters.category !== 'all' ||
-    filters.rail !== 'all' ||
-    filters.minXsl.trim().length > 0 ||
-    filters.maxXsl.trim().length > 0 ||
-    filters.minRating !== null ||
-    filters.inStockOnly ||
-    filters.tag !== null;
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (filters.listingType !== 'all') count += 1;
+    if (filters.category !== 'all') count += 1;
+    if (filters.minXsl.trim() || filters.maxXsl.trim()) count += 1;
+    if (filters.minRating !== null) count += 1;
+    if (filters.inStockOnly) count += 1;
+    if (filters.tag !== null) count += 1;
+    return count;
+  }, [filters]);
+
+  const hasActiveFilters = queryText.trim().length > 0 || activeFilterCount > 0;
 
   const resetAllFilters = () => {
     setQueryText('');
@@ -274,6 +432,16 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = queryText.trim();
+    const targetUrl = browsePath({
+      query: trimmed || undefined,
+      category: filters.category,
+      type: filters.listingType,
+      tag: filters.tag,
+    });
+    if (targetUrl !== lastUrlSyncRef.current) {
+      lastUrlSyncRef.current = targetUrl;
+      onNavigate(targetUrl, { replace: true, scroll: false });
+    }
     if (trimmed.length >= 2) {
       setRemoteSearching(true);
       void searchListingsRemote(trimmed)
@@ -285,34 +453,40 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
 
   return (
     <>
-      {/* Archival Masthead */}
+      {/* Archival Masthead (Compact above-the-fold bar on mobile <= 900px) */}
       <section className="mkt-hero hero-grid-bg">
         <div className="container">
           <div className="mkt-hero-head">
-            <div>
-              <div className="eyebrow">
-                SCRUPLE MARKETPLACE · NON-CUSTODIAL NOSTR COMMERCE
-              </div>
+            <div style={{ minWidth: 0 }}>
+              <div className="eyebrow mkt-hero-eyebrow">PEER-TO-PEER SCRUPLE MARKETPLACE</div>
               <h1 className="mkt-hero-title">
                 Direct commerce in <em>Scruple.</em>
               </h1>
               <p className="mkt-hero-lede">
-                Browse physical goods, digital downloads, and fixed-scope services settled directly
-                in {SCRUPLE_SYMBOL} XSL Layer 1 or SIP-0002 eCash. Encrypted NIP-59 orders, zero
-                escrow fees, and verifiable merchant reputation.
+                Browse physical goods, digital products, and fixed-price services paid directly with{' '}
+                {SCRUPLE_SYMBOL} Scruple eCash. Private encrypted checkout, instant direct payments,
+                and verified reviews.
               </p>
             </div>
 
+            <a
+              href={sellPath()}
+              className="btn btn-xs mkt-hero-mobile-sell"
+              onClick={(e) => goLink(e, sellPath())}
+            >
+              SELL +
+            </a>
+
             <div className="mkt-hero-actions">
               {relayState.state === 'connected' || relayState.state === 'authenticated' ? (
-                <span className="badge badge-olive" title={relayState.relayUrl}>
+                <span className="badge badge-olive" title="Connected to Scruple Marketplace">
                   <span className="status-dot status-dot-olive" aria-hidden="true" />
-                  {relayState.state === 'authenticated' ? 'RELAY AUTHENTICATED' : 'RELAY CONNECTED'}
+                  LIVE
                 </span>
               ) : relayState.state === 'connecting' || relayState.state === 'authenticating' ? (
                 <span className="badge badge-gold">
                   <span className="status-dot status-dot-gold status-dot-pulse" aria-hidden="true" />
-                  SYNCING RELAY…
+                  CONNECTING…
                 </span>
               ) : (
                 <button
@@ -320,58 +494,129 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
                   className="btn btn-xs btn-rust-outline"
                   onClick={reconnectRelay}
                 >
-                  RELAY OFFLINE · RECONNECT
+                  OFFLINE · RECONNECT
                 </button>
               )}
 
-              <button
-                type="button"
+              <a
+                href={sellPath()}
                 className="btn"
-                onClick={() => onNavigate(sellPath())}
+                onClick={(e) => goLink(e, sellPath())}
               >
                 LIST AN ITEM OR SERVICE →
-              </button>
+              </a>
             </div>
           </div>
 
-          {/* Instant + NIP-50 Search Bar */}
+          {/* Search Bar */}
           <form className="mkt-hero-search" onSubmit={handleSearchSubmit} role="search">
-            <label htmlFor="catalog-search-input" className="skip">
+            <label htmlFor="catalog-search-input" className="sr-only">
               Search Scruple Marketplace listings
             </label>
             <input
               id="catalog-search-input"
               type="search"
               className="input"
-              placeholder="Search physical goods, code audits, website builds, hardware, tags, or merchants…"
+              placeholder="Search goods, services, tags, or sellers…"
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
             />
             {queryText.trim() && (
               <button
                 type="button"
-                className="btn btn-sm btn-ghost"
+                className="btn btn-sm btn-ghost mkt-search-clear-btn"
                 onClick={() => setQueryText('')}
               >
                 CLEAR
               </button>
             )}
             <button type="submit" className="btn btn-sm">
-              {remoteSearching ? 'SEARCHING…' : 'SEARCH'}
+              {remoteSearching ? '…' : 'SEARCH'}
             </button>
           </form>
 
-          {/* 4-Column Market Ledger Strip */}
+          {/* Mobile Horizontal Swipeable Quick-Pills (<= 900px) */}
+          <nav className="mkt-mobile-pills" aria-label="Quick categories">
+            <a
+              href={browsePath({ query: queryText.trim() || undefined })}
+              className={`filter-pill${
+                filters.listingType === 'all' && filters.category === 'all' ? ' active' : ''
+              }`}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                setFilters({ ...filters, listingType: 'all', category: 'all' });
+              }}
+            >
+              All
+            </a>
+            {(
+              [
+                { value: 'physical', label: 'Physical' },
+                { value: 'digital', label: 'Digital' },
+                { value: 'service', label: 'Services' },
+              ] as const
+            ).map((t) => {
+              const active = filters.listingType === t.value && filters.category === 'all';
+              return (
+                <a
+                  key={t.value}
+                  href={browsePath({
+                    query: queryText.trim() || undefined,
+                    type: t.value,
+                  })}
+                  className={`filter-pill${active ? ' active' : ''}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setFilters({
+                      ...filters,
+                      listingType: active ? 'all' : t.value,
+                      category: 'all',
+                    });
+                  }}
+                >
+                  {t.label}
+                </a>
+              );
+            })}
+            {populatedCategories.map((cat) => {
+              const active = filters.category === cat.slug;
+              return (
+                <a
+                  key={cat.slug}
+                  href={browsePath({
+                    query: queryText.trim() || undefined,
+                    category: active ? undefined : cat.slug,
+                  })}
+                  className={`filter-pill${active ? ' active' : ''}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setFilters({
+                      ...filters,
+                      listingType: 'all',
+                      category: active ? 'all' : cat.slug,
+                    });
+                  }}
+                >
+                  {cat.name}
+                </a>
+              );
+            })}
+          </nav>
+
+          {/* 4-Column Market Ledger Strip (Desktop > 900px) */}
           <div className="mkt-ledger-strip" aria-label="Marketplace live statistics">
             <div className="mkt-ledger-cell">
               <span className="mkt-ledger-label">ACTIVE LISTINGS</span>
               <span className="mkt-ledger-val">{formatCount(ledgerStats.activeCount)}</span>
-              <span className="mkt-ledger-sub">OPEN P2P CATALOG</span>
+              <span className="mkt-ledger-sub">AVAILABLE NOW</span>
             </div>
             <div className="mkt-ledger-cell">
-              <span className="mkt-ledger-label">MERCHANTS</span>
+              <span className="mkt-ledger-label">SELLERS</span>
               <span className="mkt-ledger-val">{formatCount(ledgerStats.merchantCount)}</span>
-              <span className="mkt-ledger-sub">SELF-CUSTODIAL STALLS</span>
+              <span className="mkt-ledger-sub">INDEPENDENT SELLERS</span>
             </div>
             <div className="mkt-ledger-cell">
               <span className="mkt-ledger-label">PHYSICAL / DIGITAL &amp; SERVICES</span>
@@ -382,37 +627,75 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
               <span className="mkt-ledger-sub">GOODS · FIXED SERVICES</span>
             </div>
             <div className="mkt-ledger-cell">
-              <span className="mkt-ledger-label">VERIFIED ORDERS</span>
+              <span className="mkt-ledger-label">VERIFIED PURCHASES</span>
               <span className="mkt-ledger-val">
                 {formatCount(ledgerStats.verifiedOrdersCount)}
               </span>
-              <span className="mkt-ledger-sub">MUTUAL KIND 30403 PROOFS</span>
+              <span className="mkt-ledger-sub">CONFIRMED BY BUYER &amp; SELLER</span>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Catalog Two-Column Layout */}
-      <section className="page-section">
+      {/* Catalog Layout */}
+      <section className="page-section mkt-browse-section">
         <div className="container">
+          <h2 className="sr-only">Marketplace Catalog</h2>
           <div className="mkt-catalog-layout">
-            <FilterSidebar
-              filters={filters}
-              onChange={setFilters}
-              onReset={resetAllFilters}
-              categoryCounts={categoryCounts}
-              totalActiveCount={ledgerStats.activeCount}
-              hasActiveFilters={hasActiveFilters}
-            />
+            {/* Desktop Sidebar (hidden <= 900px; mobile uses slide-over drawer) */}
+            <div className="mkt-desktop-sidebar">
+              <FilterSidebar
+                filters={filters}
+                onChange={setFilters}
+                onReset={resetAllFilters}
+                categoryCounts={categoryCounts}
+                totalActiveCount={ledgerStats.activeCount}
+                hasActiveFilters={hasActiveFilters}
+              />
+            </div>
 
             <div style={{ minWidth: 0 }}>
-              {/* Toolbar: Result count, active filter chips, sort */}
+              {/* Mobile Compact Filter & Sort Bar (<= 900px) */}
+              <div className="mkt-mobile-bar">
+                <div className="mkt-mobile-bar-left">
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${activeFilterCount > 0 ? '' : 'btn-subtle'}`}
+                    data-testid="mobile-filters-btn"
+                    onClick={() => setMobileFilterOpen(true)}
+                  >
+                    FILTERS{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+                  </button>
+                  <span className="mkt-results-meta">
+                    {formatCount(filteredListings.length)}{' '}
+                    {filteredListings.length === 1 ? 'ITEM' : 'ITEMS'}
+                  </span>
+                </div>
+
+                <label htmlFor="mobile-sort-select" className="sr-only">
+                  Sort listings
+                </label>
+                <select
+                  id="mobile-sort-select"
+                  className="select"
+                  value={sort}
+                  onChange={(e) => setSort(e.target.value as ListingSortOption)}
+                >
+                  {SORT_LABELS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Desktop Toolbar: Result count, active filter chips, sort */}
               <div className="mkt-toolbar">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
                   <span className="mkt-results-meta">
                     {formatCount(filteredListings.length)}{' '}
                     {filteredListings.length === 1 ? 'LISTING' : 'LISTINGS'}
-                    {remoteSearching ? ' · QUERYING NIP-50…' : ''}
+                    {remoteSearching ? ' · SEARCHING…' : ''}
                   </span>
 
                   {/* Active Filter Chips */}
@@ -442,15 +725,6 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
                       onClick={() => setFilters({ ...filters, category: 'all' })}
                     >
                       {getCategoryBySlug(filters.category)?.name ?? filters.category} ×
-                    </button>
-                  )}
-                  {filters.rail !== 'all' && (
-                    <button
-                      type="button"
-                      className="badge badge-olive"
-                      onClick={() => setFilters({ ...filters, rail: 'all' })}
-                    >
-                      RAIL: {filters.rail === 'xsl-l1' ? 'L1 XSL' : 'SIP-0002 ECASH'} ×
                     </button>
                   )}
                   {(filters.minXsl.trim() || filters.maxXsl.trim()) && (
@@ -511,33 +785,34 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
                 </div>
               </div>
 
-              {/* Popular Tags Quick Discovery Bar */}
+              {/* Popular Tags Quick Discovery Bar (Desktop > 900px) */}
               {popularTags.length > 0 && (
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.4rem',
-                    flexWrap: 'wrap',
-                    marginBottom: '1rem',
-                  }}
-                >
+                <div className="mkt-desktop-tags">
                   <span className="mono-micro muted" style={{ marginRight: '0.2rem' }}>
                     TAGS:
                   </span>
                   {popularTags.map(({ tag }) => {
                     const active = filters.tag === tag;
+                    const tagHref = browsePath({
+                      query: queryText.trim() || undefined,
+                      category: filters.category,
+                      type: filters.listingType,
+                      tag: active ? null : tag,
+                    });
                     return (
-                      <button
+                      <a
                         key={tag}
-                        type="button"
+                        href={tagHref}
                         className={`filter-pill${active ? ' active' : ''}`}
-                        onClick={() =>
-                          setFilters({ ...filters, tag: active ? null : tag })
-                        }
+                        onClick={(e) => {
+                          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0)
+                            return;
+                          e.preventDefault();
+                          setFilters({ ...filters, tag: active ? null : tag });
+                        }}
                       >
                         #{tag}
-                      </button>
+                      </a>
                     );
                   })}
                 </div>
@@ -550,7 +825,7 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
                     <div key={idx} className="listing-card" style={{ opacity: 0.65 }}>
                       <div className="listing-card-media">
                         <div className="listing-card-placeholder">
-                          <span className="mono-micro muted">SYNCING RELAY…</span>
+                          <span className="mono-micro muted">LOADING…</span>
                         </div>
                       </div>
                       <div className="listing-card-body">
@@ -595,7 +870,7 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
                   description={
                     hasActiveFilters
                       ? 'Try broadening your search terms, clearing price bounds, or resetting category filters.'
-                      : 'Be the first merchant on the Scruple Marketplace — publish a physical item, digital download, or fixed-scope service.'
+                      : 'Be the first seller on Scruple Marketplace — list a physical item, digital download, or fixed-price service.'
                   }
                   actionLabel={
                     hasActiveFilters ? 'RESET ALL FILTERS' : 'LIST AN ITEM OR SERVICE →'
@@ -619,6 +894,68 @@ export const BrowsePage: React.FC<{ onNavigate: (path: string) => void }> = ({ o
           </div>
         </div>
       </section>
+
+      {/* Mobile Slide-Over Filter Drawer */}
+      {mobileFilterOpen && (
+        <div
+          className="filter-drawer-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Filter catalog"
+          onClick={() => setMobileFilterOpen(false)}
+        >
+          <div className="filter-drawer" onClick={(e) => e.stopPropagation()}>
+            <div className="filter-drawer-head">
+              <span className="mono-label" style={{ color: 'var(--ink)' }}>
+                FILTERS{activeFilterCount > 0 ? ` (${activeFilterCount})` : ''}
+              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    onClick={resetAllFilters}
+                  >
+                    CLEAR
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="modal-close"
+                  aria-label="Close filters"
+                  onClick={() => setMobileFilterOpen(false)}
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+
+            <div className="filter-drawer-body">
+              <FilterSidebar
+                filters={filters}
+                onChange={setFilters}
+                onReset={resetAllFilters}
+                categoryCounts={categoryCounts}
+                totalActiveCount={ledgerStats.activeCount}
+                hasActiveFilters={hasActiveFilters}
+                inDrawer
+              />
+            </div>
+
+            <div className="filter-drawer-footer">
+              <button
+                type="button"
+                className="btn"
+                style={{ width: '100%' }}
+                onClick={() => setMobileFilterOpen(false)}
+              >
+                SHOW {formatCount(filteredListings.length)}{' '}
+                {filteredListings.length === 1 ? 'RESULT' : 'RESULTS'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </>
   );
 };

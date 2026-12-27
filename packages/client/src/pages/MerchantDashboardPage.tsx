@@ -21,7 +21,8 @@ import { StarRating } from '../components/StarRating';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatCount, formatRelativeTime, truncateMiddle } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
-import { listingPath, merchantPath, ordersPath } from '../lib/routes';
+import { listingPath, merchantPath, ordersPath, sellPath } from '../lib/routes';
+import { usePageSeo } from '../lib/seo';
 import { useAuth } from '../state/AuthContext';
 import { useMarketplace } from '../state/MarketplaceContext';
 import { useProfile } from '../state/useProfile';
@@ -53,7 +54,7 @@ function listingToInputWithStatus(
     listingType: listing.listingType,
     category: listing.category,
     priceGrains: listing.priceGrains,
-    acceptedRails: listing.acceptedRails,
+    acceptedRails: ['xsl-ecash'],
     status: nextStatus,
     stock: listing.stock,
     condition: listing.condition,
@@ -64,7 +65,7 @@ function listingToInputWithStatus(
     deliverables: listing.deliverables,
     requirements: listing.requirements,
     specs: listing.specs,
-    xslAddress: listing.xslAddress,
+    xslAddress: null,
     ecashMints: listing.ecashMints,
     tags: listing.tags,
     stallId: listing.stallId,
@@ -110,6 +111,22 @@ export const MerchantDashboardPage: React.FC<{
     tone: 'olive' | 'gold' | 'rust';
     text: string;
   } | null>(null);
+
+  usePageSeo({
+    title: 'Sell on Scruple Marketplace — List Products & Services',
+    description:
+      'Create your storefront and list physical goods, digital downloads, or fixed-price services paid directly in Scruple eCash.',
+    canonicalPath: sellPath(),
+    robots: 'index, follow',
+    ogType: 'website',
+    jsonLd: null,
+  });
+
+  const goLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigate(path);
+  };
 
   const publicStall = useMemo(() => (pubkey ? getStall(pubkey) : null), [pubkey, getStall]);
   const stallSubmission = useMemo(() => {
@@ -240,10 +257,11 @@ export const MerchantDashboardPage: React.FC<{
       <section className="page-section">
         <div className="container">
           <EmptyState
-            eyebrow="04 · MERCHANT DASHBOARD"
+            headingAs="h1"
+            eyebrow="04 · SELLER DASHBOARD"
             title="Open your Scruple storefront"
-            description="Sign in with your Nostr identity (NIP-07 extension, NIP-46 bunker, or local key) to configure your merchant stall and publish physical goods or fixed-price services settled directly in XSL."
-            actionLabel="SIGN IN WITH NOSTR →"
+            description="Sign in to set up your storefront and list physical goods, digital products, or fixed-price services paid directly in Scruple eCash."
+            actionLabel="SIGN IN →"
             onAction={openAuthModal}
           />
         </div>
@@ -252,8 +270,6 @@ export const MerchantDashboardPage: React.FC<{
   }
 
   const displayName = myStall?.name?.trim() || getDisplayName(pubkey, profile);
-  const needsL1AddressWarning =
-    Boolean(myStall?.acceptedRails.includes('xsl-l1')) && !myStall?.xslAddress;
   const needsSessionSync =
     !httpSessionVerifiedForActivePubkey && (mode !== 'local' || Boolean(sessionError));
 
@@ -312,7 +328,7 @@ export const MerchantDashboardPage: React.FC<{
       setConfirmDeleteAddr(null);
       setFeedback({
         tone: 'olive',
-        text: `Deleted "${listing.title}" via signed NIP-09 deletion request (kind: 5).`,
+        text: `Deleted "${listing.title}" from your storefront.`,
       });
     } catch (err) {
       setFeedback({
@@ -355,13 +371,13 @@ export const MerchantDashboardPage: React.FC<{
             >
               CONFIGURE STOREFRONT
             </button>
-            <button
-              type="button"
+            <a
+              href={merchantPath(pubkey)}
               className="btn btn-sm btn-subtle"
-              onClick={() => onNavigate(merchantPath(pubkey))}
+              onClick={(e) => goLink(e, merchantPath(pubkey))}
             >
               VIEW PUBLIC STOREFRONT ↗
-            </button>
+            </a>
             <button type="button" className="btn btn-sm" onClick={handleCreateNew}>
               NEW LISTING +
             </button>
@@ -393,16 +409,16 @@ export const MerchantDashboardPage: React.FC<{
           </div>
         )}
 
-        {/* NIP-07 / Bunker One-Click Session Verification Bar */}
+        {/* One-Click Account Verification Bar */}
         {needsSessionSync && (
-          <div className="sell-session-sync-bar panel" role="region" aria-label="Sync moderation status">
+          <div className="sell-session-sync-bar panel" role="region" aria-label="Verify account">
             <div style={{ minWidth: 0 }}>
               <div className="mono-micro" style={{ color: 'var(--rust)' }}>
-                MODERATION STATUS NOT SYNCED
+                ACCOUNT VERIFICATION NEEDED
               </div>
               <div style={{ fontSize: '0.88rem', color: 'var(--ink-2)', marginTop: '0.18rem' }}>
-                Verify your Nostr identity once (<code className="inline-code">NIP-98</code>) to
-                view pending submissions, approval states, and moderator feedback.
+                Verify your account once to view pending submissions, approval status, and
+                moderator feedback.
               </div>
               {sessionError && (
                 <div className="field-error" style={{ marginTop: '0.3rem' }}>
@@ -416,7 +432,7 @@ export const MerchantDashboardPage: React.FC<{
               disabled={sessionLoading}
               onClick={() => void handleSyncModerationStatus()}
             >
-              {sessionLoading ? 'VERIFYING SESSION…' : 'SYNC MODERATION STATUS →'}
+              {sessionLoading ? 'VERIFYING…' : 'VERIFY ACCOUNT →'}
             </button>
           </div>
         )}
@@ -461,11 +477,11 @@ export const MerchantDashboardPage: React.FC<{
             </span>
           </div>
           <div className="mkt-ledger-cell">
-            <span className="mkt-ledger-label">VERIFIED ORDERS</span>
+            <span className="mkt-ledger-label">VERIFIED PURCHASES</span>
             <span className="mkt-ledger-val">
               {formatCount(myReputation?.verifiedOrderCount ?? 0)}
             </span>
-            <span className="mkt-ledger-sub">MUTUAL KIND 30403 PROOFS</span>
+            <span className="mkt-ledger-sub">CONFIRMED BY BUYER &amp; SELLER</span>
           </div>
           <div className="mkt-ledger-cell">
             <span className="mkt-ledger-label">STOREFRONT RATING</span>
@@ -483,27 +499,23 @@ export const MerchantDashboardPage: React.FC<{
               )}
             </span>
             <span className="mkt-ledger-sub">
-              {formatCount(myReputation?.totalReviews ?? 0)} SIGNED REVIEWS
+              {formatCount(myReputation?.totalReviews ?? 0)} CUSTOMER REVIEWS
             </span>
           </div>
           <div className="mkt-ledger-cell">
             <span className="mkt-ledger-label">SELLER ORDERS NEEDING ACTION</span>
             <span className="mkt-ledger-val">{formatCount(pendingSellerOrders)}</span>
             <span className="mkt-ledger-sub">
-              <button
-                type="button"
+              <a
+                href={ordersPath()}
                 style={{
-                  border: 'none',
-                  background: 'transparent',
                   color: 'var(--rust)',
-                  padding: 0,
-                  font: 'inherit',
                   textDecoration: 'underline',
                 }}
-                onClick={() => onNavigate(ordersPath())}
+                onClick={(e) => goLink(e, ordersPath())}
               >
-                OPEN ORDERS WORKBENCH →
-              </button>
+                OPEN YOUR ORDERS →
+              </a>
             </span>
           </div>
         </div>
@@ -550,16 +562,14 @@ export const MerchantDashboardPage: React.FC<{
               <div className="mono-micro muted" style={{ marginTop: '0.2rem' }}>
                 {myStall ? (
                   <>
-                    {myStall.xslAddress
-                      ? `L1: ${truncateMiddle(myStall.xslAddress, 12, 8)}`
-                      : 'NO DEFAULT L1 ADDRESS'}
+                    SCRUPLE ECASH
                     {myStall.ecashMints.length > 0
-                      ? ` · ${myStall.ecashMints.length} ECASH MINT(S)`
+                      ? ` · ${myStall.ecashMints.length} ACCEPTED ${myStall.ecashMints.length === 1 ? 'MINT' : 'MINTS'}`
                       : ''}
                     {myStall.location ? ` · ${myStall.location}` : ''}
                   </>
                 ) : (
-                  'Configure your stall name, default Scruple L1 address, SIP-0002 eCash mints, and policies.'
+                  'Configure your storefront name, accepted eCash mints, and policies.'
                 )}
               </div>
               {stallSubmission?.moderationReason &&
@@ -583,23 +593,15 @@ export const MerchantDashboardPage: React.FC<{
             >
               {myStall ? 'EDIT STOREFRONT' : 'SET UP STOREFRONT →'}
             </button>
-            <button
-              type="button"
+            <a
+              href={merchantPath(pubkey)}
               className="btn btn-xs btn-ghost"
-              onClick={() => onNavigate(merchantPath(pubkey))}
+              onClick={(e) => goLink(e, merchantPath(pubkey))}
             >
               PUBLIC STOREFRONT ↗
-            </button>
+            </a>
           </div>
         </div>
-
-        {needsL1AddressWarning && (
-          <div className="callout callout-gold" style={{ marginBottom: '1.35rem' }}>
-            Your storefront accepts Layer 1 XSL, but no default Bech32m receiving address is set
-            yet. Add one in <strong>Configure Storefront</strong> (or provide a fresh L1 address
-            whenever you accept an order).
-          </div>
-        )}
 
         {/* Listings Management Ledger */}
         <div className="sec-head">
@@ -652,7 +654,7 @@ export const MerchantDashboardPage: React.FC<{
             }
             description={
               mergedListings.length === 0
-                ? 'Use a Quick Template for physical products, code reviews, website builds, or app builds and start accepting non-custodial XSL payments.'
+                ? 'Use a Quick Template for physical products, code reviews, website builds, or app builds and start accepting direct Scruple payments.'
                 : 'Switch tabs to inspect your other submissions or create a new listing.'
             }
             actionLabel={mergedListings.length === 0 ? 'CREATE FIRST LISTING +' : 'SHOW ALL LISTINGS'}
@@ -707,7 +709,7 @@ export const MerchantDashboardPage: React.FC<{
                               {listing.images[0] ? (
                                 <img
                                   src={listing.images[0]}
-                                  alt=""
+                                  alt={listing.title}
                                   loading="lazy"
                                   referrerPolicy="no-referrer"
                                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -929,7 +931,7 @@ export const MerchantDashboardPage: React.FC<{
               tone: moderationPolicy.stallsRequireApproval ? 'gold' : 'olive',
               text: moderationPolicy.stallsRequireApproval
                 ? `Storefront "${saved.name}" submitted for moderation review — updates will appear live once approved.`
-                : `Storefront "${saved.name}" published to the marketplace relay.`,
+                : `Storefront "${saved.name}" saved and published.`,
             })
           }
         />

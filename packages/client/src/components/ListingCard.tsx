@@ -133,12 +133,14 @@ export const ListingCard: React.FC<ListingCardProps> = ({
         <div
           style={{
             display: 'flex',
-            alignItems: 'center',
+            alignItems: 'flex-start',
             justifyContent: 'space-between',
             gap: '0.5rem',
           }}
         >
-          <span className="listing-card-category">{categoryName}</span>
+          <span className="listing-card-category" style={{ minWidth: 0 }}>
+            {categoryName}
+          </span>
           <span
             className="mono-micro"
             style={{
@@ -148,9 +150,7 @@ export const ListingCard: React.FC<ListingCardProps> = ({
                   ? 'var(--olive)'
                   : 'var(--muted)',
               whiteSpace: 'nowrap',
-              overflow: 'hidden',
-              textOverflow: 'ellipsis',
-              maxWidth: '52%',
+              flexShrink: 0,
             }}
             title={availabilityText}
           >

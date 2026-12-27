@@ -1,9 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  DUST_FLOOR_GRAINS_NUMBER,
-  formatGrains,
+  formatPriceXsl,
   getCategoryBySlug,
-  isBelowL1DustFloor,
   normalizePubkey,
   SCRUPLE_SYMBOL,
   truncateNpub,
@@ -22,7 +20,13 @@ import { StarRating } from '../components/StarRating';
 import { StatusBadge } from '../components/StatusBadge';
 import { formatExactTimestamp, formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
-import { browsePath, merchantPath, messagesPath, sellPath } from '../lib/routes';
+import { browsePath, listingPath, merchantPath, messagesPath, sellPath } from '../lib/routes';
+import {
+  buildListingJsonLd,
+  SITE_NAME,
+  stripMarkdownForMeta,
+  usePageSeo,
+} from '../lib/seo';
 import { useAuth } from '../state/AuthContext';
 import { useMarketplace } from '../state/MarketplaceContext';
 import { useProfile } from '../state/useProfile';
@@ -98,15 +102,58 @@ export const ListingDetailPage: React.FC<{
     [getListingReputation, listing],
   );
 
+  const merchantName =
+    stall?.name?.trim() || getDisplayName(listing?.pubkey ?? normPubkey, merchantProfile);
+
+  const listingJsonLd = useMemo(() => {
+    if (!listing) return null;
+    return buildListingJsonLd(listing, {
+      merchantName,
+      reputation: listingRep,
+    });
+  }, [listing, merchantName, listingRep]);
+
+  const listingMetaDescription = useMemo(() => {
+    if (!listing) return 'This listing is no longer available on Scruple Marketplace.';
+    const summary = stripMarkdownForMeta(
+      listing.summary.trim() || listing.description.trim() || listing.title,
+      155,
+    );
+    return `${formatPriceXsl(listing.priceGrains)} · ${summary}`;
+  }, [listing]);
+
+  usePageSeo({
+    enabled: Boolean(listing || publicLoaded),
+    title: listing
+      ? `${listing.title} — ${SITE_NAME}`
+      : `Listing Not Found — ${SITE_NAME}`,
+    description: listingMetaDescription,
+    canonicalPath: listing
+      ? listingPath(listing.pubkey, listing.slug)
+      : listingPath(normPubkey, slug),
+    robots: listing ? 'index, follow' : 'noindex, nofollow',
+    ogType: listing ? 'product' : 'website',
+    image: listing?.images[0] ?? null,
+    imageAlt: listing?.title ?? `${SITE_NAME}`,
+    jsonLd: listingJsonLd,
+  });
+
+  const goLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigate(path);
+  };
+
   if (!listing) {
     if (!publicLoaded) {
       return (
         <section className="page-section">
           <div className="container">
             <EmptyState
-              eyebrow="SYNCING RELAY"
+              headingAs="h1"
+              eyebrow="LOADING LISTING"
               title="Loading listing…"
-              description="Fetching this signed kind: 30402 listing from the Scruple Marketplace relay."
+              description="Fetching listing details from Scruple Marketplace."
             />
           </div>
         </section>
@@ -117,19 +164,20 @@ export const ListingDetailPage: React.FC<{
       <section className="page-section">
         <div className="container">
           <EmptyState
+            headingAs="h1"
             eyebrow="404 · LISTING NOT FOUND"
             title="This listing could not be found"
-            description="It may have been removed by the merchant via NIP-09 deletion, or the URL slug is incorrect."
+            description="It may have been removed by the seller, or the link may be incorrect."
             actionLabel="RETURN TO CATALOG →"
             onAction={() => onNavigate('/')}
           >
-            <button
-              type="button"
+            <a
+              href={merchantPath(normPubkey)}
               className="btn btn-sm btn-ghost"
-              onClick={() => onNavigate(merchantPath(normPubkey))}
+              onClick={(e) => goLink(e, merchantPath(normPubkey))}
             >
-              VIEW MERCHANT STOREFRONT
-            </button>
+              VIEW SELLER STOREFRONT
+            </a>
           </EmptyState>
         </div>
       </section>
@@ -138,21 +186,13 @@ export const ListingDetailPage: React.FC<{
 
   const categoryObj = getCategoryBySlug(listing.category);
   const categoryName = categoryObj?.name ?? listing.category;
-  const merchantName = stall?.name?.trim() || getDisplayName(listing.pubkey, merchantProfile);
   const isOwnListing = Boolean(viewerPubkey && viewerPubkey === listing.pubkey);
   const stamp = resolveStamp(listing);
-  const belowDust = isBelowL1DustFloor(listing.priceGrains);
 
   const effectiveMints =
     listing.ecashMints.length > 0 ? listing.ecashMints : stall?.ecashMints ?? [];
   const activeImageUrl = listing.images[activeImageIdx] ?? null;
   const showActiveImg = Boolean(activeImageUrl && !failedImages.has(activeImageUrl));
-
-  const goLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
-    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
-    e.preventDefault();
-    onNavigate(path);
-  };
 
   return (
     <section className="page-section">
@@ -177,10 +217,10 @@ export const ListingDetailPage: React.FC<{
           <span style={{ color: 'var(--ink)' }}>{listing.title}</span>
         </nav>
 
-        {/* 2-Column Editorial Detail Layout */}
+        {/* 2-Column Editorial Detail Layout (Mobile puts Photo + Title + Purchase Box before long description) */}
         <div className="listing-detail-grid">
-          {/* LEFT COLUMN */}
-          <div className="listing-detail-main">
+          {/* HERO BLOCK: Gallery + Title + Summary (Row 1 Col 1 on desktop, Row 1 on mobile) */}
+          <div className="listing-detail-hero">
             {/* Interactive Photo Gallery */}
             <div className="listing-gallery">
               <div className="listing-gallery-main">
@@ -276,205 +316,85 @@ export const ListingDetailPage: React.FC<{
               <h1 className="listing-detail-title">{listing.title}</h1>
 
               {listing.summary && (
-                <p
-                  style={{
-                    marginTop: '0.65rem',
-                    fontSize: '1.05rem',
-                    lineHeight: 1.55,
-                    color: 'var(--ink-2)',
-                  }}
-                >
-                  {listing.summary}
-                </p>
+                <p className="listing-detail-summary">{listing.summary}</p>
               )}
             </div>
-
-            {/* Full Markdown Description */}
-            <div className="panel" style={{ padding: '1.25rem 1.35rem' }}>
-              <div className="eyebrow" style={{ marginBottom: '0.85rem' }}>
-                DESCRIPTION
-              </div>
-              {listing.description.trim() ? (
-                <ContentRenderer content={listing.description} onNavigate={onNavigate} />
-              ) : (
-                <p className="muted">No additional description provided by merchant.</p>
-              )}
-            </div>
-
-            {/* Deliverables & Buyer Requirements (Digital / Fixed Service) */}
-            {(listing.listingType !== 'physical' ||
-              listing.deliverables.length > 0 ||
-              listing.requirements) && (
-              <div className="panel" style={{ padding: '1.25rem 1.35rem' }}>
-                <div className="eyebrow" style={{ marginBottom: '0.85rem' }}>
-                  DELIVERABLES &amp; BUYER REQUIREMENTS
-                </div>
-
-                {listing.deliverables.length > 0 && (
-                  <div style={{ marginBottom: listing.requirements ? '1rem' : 0 }}>
-                    <div className="mono-micro muted" style={{ marginBottom: '0.5rem' }}>
-                      INCLUDED IN THIS FIXED PRICE
-                    </div>
-                    <ul className="listing-deliverables-list">
-                      {listing.deliverables.map((item, idx) => (
-                        <li key={idx}>{item}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                {listing.requirements && (
-                  <div className="callout callout-olive">
-                    <div
-                      className="mono-micro"
-                      style={{ color: 'var(--olive)', marginBottom: '0.35rem' }}
-                    >
-                      WHAT YOU WILL PROVIDE AT ENCRYPTED CHECKOUT
-                    </div>
-                    <div style={{ whiteSpace: 'pre-wrap' }}>{listing.requirements}</div>
-                  </div>
-                )}
-
-                {listing.deliverables.length === 0 && !listing.requirements && (
-                  <p className="muted" style={{ fontSize: '0.92rem' }}>
-                    Digital/service handoff details are coordinated directly via the encrypted
-                    NIP-59 order workbench.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Shipping Zones & Rates Ledger (Physical Goods) */}
-            {(listing.listingType === 'physical' || listing.shippingZones.length > 0) && (
-              <div className="panel" style={{ padding: '1.25rem 1.35rem' }}>
-                <div className="eyebrow" style={{ marginBottom: '0.85rem' }}>
-                  SHIPPING ZONES &amp; RATES
-                </div>
-                {listing.shippingZones.length > 0 ? (
-                  <div className="listing-shipping-list">
-                    {listing.shippingZones.map((zone) => (
-                      <div key={zone.id} className="listing-shipping-row">
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 600, color: 'var(--ink)' }}>{zone.name}</div>
-                          <div className="mono-micro muted" style={{ marginTop: '0.18rem' }}>
-                            {zone.regions.length > 0 ? zone.regions.join(', ') : 'All regions'}
-                            {zone.eta ? ` · ETA: ${zone.eta}` : ''}
-                          </div>
-                        </div>
-                        <div style={{ flexShrink: 0 }}>
-                          {zone.priceGrains === 0 ? (
-                            <span className="badge badge-olive">FREE SHIPPING</span>
-                          ) : (
-                            <ScrupleAmount grains={zone.priceGrains} size="sm" />
-                          )}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="muted" style={{ fontSize: '0.92rem' }}>
-                    No fixed shipping zones configured — shipping rate and courier details will be
-                    confirmed directly with the merchant inside your encrypted order.
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* Structured Specifications Table */}
-            {listing.specs.length > 0 && (
-              <div className="panel" style={{ padding: '1.25rem 1.35rem' }}>
-                <div className="eyebrow" style={{ marginBottom: '0.75rem' }}>
-                  SPECIFICATIONS
-                </div>
-                <dl className="ledger-dl">
-                  {listing.specs.map((spec, idx) => (
-                    <div key={`${spec.label}-${idx}`} className="ledger-row">
-                      <dt>{spec.label}</dt>
-                      <dd>{spec.value}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </div>
-            )}
-
-            {/* Clickable Tags */}
-            {listing.tags.length > 0 && (
-              <div>
-                <div className="mono-micro muted" style={{ marginBottom: '0.45rem' }}>
-                  LISTING TAGS
-                </div>
-                <div className="listing-tags">
-                  {listing.tags.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      className="filter-pill"
-                      onClick={() => onNavigate(browsePath({ query: tag }))}
-                    >
-                      #{tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
           </div>
 
-          {/* RIGHT COLUMN: Sticky Stamped Purchase Receipt + Merchant Storefront Card */}
+          {/* RIGHT COLUMN on desktop / ROW 2 on mobile: Sticky Purchase Receipt + Merchant Storefront Card */}
           <aside className="listing-purchase-box">
             <div className="receipt">
               <div className={`stamp${stamp.toneClass}`}>{stamp.label}</div>
-              <div className="receipt-header">DIRECT SCRUPLE SETTLEMENT · NON-CUSTODIAL</div>
+              <div className="receipt-header">DIRECT SCRUPLE ECASH PAYMENT</div>
 
-              {/* Price */}
-              <div style={{ marginBottom: '1rem' }}>
+              {/* Price + eCash badge */}
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.65rem',
+                  flexWrap: 'wrap',
+                  marginBottom: '0.9rem',
+                }}
+              >
                 <ScrupleAmount grains={listing.priceGrains} size="xl" showGrains />
+                <RailBadges rails={['xsl-ecash']} />
               </div>
 
-              {/* Accepted Payment Rails */}
-              <div style={{ marginBottom: '0.95rem' }}>
-                <div className="mono-micro muted" style={{ marginBottom: '0.38rem' }}>
-                  ACCEPTED PAYMENT RAILS
-                </div>
-                <RailBadges rails={listing.acceptedRails} />
-
-                {listing.acceptedRails.includes('xsl-ecash') && effectiveMints.length > 0 && (
-                  <div
-                    style={{
-                      marginTop: '0.55rem',
-                      padding: '0.5rem 0.65rem',
-                      border: '1px solid var(--line)',
-                      background: 'var(--paper)',
-                    }}
-                  >
-                    <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
-                      ACCEPTED SIP-0002 MINTS
-                    </div>
-                    {effectiveMints.map((mint) => (
-                      <div
-                        key={mint}
-                        className="mono"
-                        style={{
-                          fontSize: '0.7rem',
-                          color: 'var(--ink-2)',
-                          wordBreak: 'break-all',
-                        }}
-                      >
-                        {mint}
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                {belowDust && (
-                  <div className="callout callout-gold" style={{ marginTop: '0.65rem', fontSize: '0.84rem' }}>
-                    Sub-dust price (&lt; {formatGrains(DUST_FLOOR_GRAINS_NUMBER)}). Settle instantly
-                    via <strong>SIP-0002 eCash</strong> to avoid the Scruple L1 dust floor.
-                  </div>
+              {/* Action Buttons immediately below price so mobile shows CTA above the fold */}
+              <div
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                  marginBottom: '1rem',
+                }}
+              >
+                {isOwnListing ? (
+                  <>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ width: '100%' }}
+                      onClick={() => setEditModalOpen(true)}
+                    >
+                      EDIT LISTING
+                    </button>
+                    <a
+                      href={sellPath()}
+                      className="btn btn-ghost"
+                      style={{ width: '100%' }}
+                      onClick={(e) => goLink(e, sellPath())}
+                    >
+                      OPEN SELLER DASHBOARD →
+                    </a>
+                  </>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={{ width: '100%' }}
+                      disabled={!stamp.orderable}
+                      onClick={() => onStartCheckout(listing)}
+                    >
+                      {stamp.orderable ? 'ORDER WITH ECASH →' : stamp.label}
+                    </button>
+                    <a
+                      href={messagesPath(listing.pubkey)}
+                      className="btn btn-ghost"
+                      style={{ width: '100%' }}
+                      onClick={(e) => goLink(e, messagesPath(listing.pubkey))}
+                    >
+                      MESSAGE SELLER
+                    </a>
+                  </>
                 )}
               </div>
 
               {/* Key Metadata Ledger */}
-              <dl className="ledger-dl" style={{ marginBottom: '1.1rem' }}>
+              <dl className="ledger-dl" style={{ marginBottom: '0.9rem' }}>
                 <div className="ledger-row">
                   <dt>TYPE</dt>
                   <dd>{TYPE_DISPLAY[listing.listingType]}</dd>
@@ -511,71 +431,64 @@ export const ListingDetailPage: React.FC<{
                 )}
               </dl>
 
-              {/* Action Buttons */}
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
-                {isOwnListing ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ width: '100%' }}
-                      onClick={() => setEditModalOpen(true)}
+              {effectiveMints.length > 0 && (
+                <div
+                  style={{
+                    marginBottom: '0.85rem',
+                    padding: '0.5rem 0.65rem',
+                    border: '1px solid var(--line)',
+                    background: 'var(--paper)',
+                  }}
+                >
+                  <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
+                    ACCEPTED ECASH MINTS
+                  </div>
+                  {effectiveMints.map((mint) => (
+                    <div
+                      key={mint}
+                      className="mono"
+                      style={{
+                        fontSize: '0.7rem',
+                        color: 'var(--ink-2)',
+                        wordBreak: 'break-all',
+                      }}
                     >
-                      EDIT LISTING
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      style={{ width: '100%' }}
-                      onClick={() => onNavigate(sellPath())}
-                    >
-                      OPEN MERCHANT DASHBOARD →
-                    </button>
-                  </>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="btn"
-                      style={{ width: '100%' }}
-                      disabled={!stamp.orderable}
-                      onClick={() => onStartCheckout(listing)}
-                    >
-                      {stamp.orderable ? 'ORDER WITH SCRUPLE →' : stamp.label}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      style={{ width: '100%' }}
-                      onClick={() => onNavigate(messagesPath(listing.pubkey))}
-                    >
-                      MESSAGE MERCHANT
-                    </button>
-                  </>
-                )}
-              </div>
+                      {mint}
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div
                 className="mono-micro muted"
                 style={{
-                  marginTop: '0.85rem',
                   paddingTop: '0.7rem',
                   borderTop: '1px solid var(--line)',
                   lineHeight: 1.45,
                 }}
               >
-                ZERO ESCROW · SHIPPING ADDRESSES &amp; BRIEFS TRAVEL EXCLUSIVELY IN NIP-59 GIFT
-                WRAPS
+                Direct eCash payment to seller · Your shipping address and order details are
+                end-to-end encrypted.
               </div>
             </div>
 
             {/* Merchant Storefront Card */}
             <div className="panel-elevated" style={{ padding: '1.15rem 1.25rem' }}>
-              <div className="eyebrow" style={{ marginBottom: '0.75rem' }}>
+              <h2 className="eyebrow" style={{ marginBottom: '0.75rem' }}>
                 MERCHANT STOREFRONT
-              </div>
+              </h2>
 
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
+              <a
+                href={merchantPath(listing.pubkey)}
+                onClick={(e) => goLink(e, merchantPath(listing.pubkey))}
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  marginBottom: '0.75rem',
+                  textDecoration: 'none',
+                }}
+              >
                 <Avatar
                   pubkey={listing.pubkey}
                   profile={merchantProfile}
@@ -598,7 +511,7 @@ export const ListingDetailPage: React.FC<{
                     {truncateNpub(listing.pubkey, 10, 6)}
                   </div>
                 </div>
-              </div>
+              </a>
 
               {stall?.tagline && (
                 <p style={{ fontSize: '0.88rem', color: 'var(--ink-2)', marginBottom: '0.75rem' }}>
@@ -627,11 +540,11 @@ export const ListingDetailPage: React.FC<{
                     showNumeric
                   />
                 ) : (
-                  <span className="mono-micro muted">NEW MERCHANT</span>
+                  <span className="mono-micro muted">NEW SELLER</span>
                 )}
                 <span className="badge badge-olive">
                   {merchantRep.verifiedOrderCount} VERIFIED{' '}
-                  {merchantRep.verifiedOrderCount === 1 ? 'ORDER' : 'ORDERS'}
+                  {merchantRep.verifiedOrderCount === 1 ? 'PURCHASE' : 'PURCHASES'}
                 </span>
               </div>
 
@@ -642,16 +555,148 @@ export const ListingDetailPage: React.FC<{
                 </ul>
               )}
 
-              <button
-                type="button"
+              <a
+                href={merchantPath(listing.pubkey)}
                 className="btn btn-sm btn-subtle"
                 style={{ width: '100%' }}
-                onClick={() => onNavigate(merchantPath(listing.pubkey))}
+                onClick={(e) => goLink(e, merchantPath(listing.pubkey))}
               >
                 VIEW FULL STOREFRONT →
-              </button>
+              </a>
             </div>
           </aside>
+
+          {/* DETAILS BLOCK: Description, Deliverables, Shipping, Specs, Tags (Row 2 Col 1 on desktop, Row 3 on mobile) */}
+          <div className="listing-detail-details">
+            {/* Full Markdown Description */}
+            <div className="panel" style={{ padding: '1.25rem 1.35rem' }}>
+              <h2 className="eyebrow" style={{ marginBottom: '0.85rem' }}>
+                DESCRIPTION
+              </h2>
+              {listing.description.trim() ? (
+                <ContentRenderer content={listing.description} onNavigate={onNavigate} />
+              ) : (
+                <p className="muted">No additional description provided by seller.</p>
+              )}
+            </div>
+
+            {/* Deliverables & Buyer Requirements (Digital / Fixed Service) */}
+            {(listing.listingType !== 'physical' ||
+              listing.deliverables.length > 0 ||
+              listing.requirements) && (
+              <div className="panel" style={{ padding: '1.25rem 1.35rem' }}>
+                <h2 className="eyebrow" style={{ marginBottom: '0.85rem' }}>
+                  DELIVERABLES &amp; BUYER REQUIREMENTS
+                </h2>
+
+                {listing.deliverables.length > 0 && (
+                  <div style={{ marginBottom: listing.requirements ? '1rem' : 0 }}>
+                    <div className="mono-micro muted" style={{ marginBottom: '0.5rem' }}>
+                      INCLUDED IN THIS FIXED PRICE
+                    </div>
+                    <ul className="listing-deliverables-list">
+                      {listing.deliverables.map((item, idx) => (
+                        <li key={idx}>{item}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {listing.requirements && (
+                  <div className="callout callout-olive">
+                    <div
+                      className="mono-micro"
+                      style={{ color: 'var(--olive)', marginBottom: '0.35rem' }}
+                    >
+                      WHAT YOU WILL PROVIDE AT CHECKOUT
+                    </div>
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{listing.requirements}</div>
+                  </div>
+                )}
+
+                {listing.deliverables.length === 0 && !listing.requirements && (
+                  <p className="muted" style={{ fontSize: '0.92rem' }}>
+                    Digital and service delivery details are coordinated privately inside your
+                    order.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Shipping Zones & Rates Ledger (Physical Goods) */}
+            {(listing.listingType === 'physical' || listing.shippingZones.length > 0) && (
+              <div className="panel" style={{ padding: '1.25rem 1.35rem' }}>
+                <h2 className="eyebrow" style={{ marginBottom: '0.85rem' }}>
+                  SHIPPING ZONES &amp; RATES
+                </h2>
+                {listing.shippingZones.length > 0 ? (
+                  <div className="listing-shipping-list">
+                    {listing.shippingZones.map((zone) => (
+                      <div key={zone.id} className="listing-shipping-row">
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 600, color: 'var(--ink)' }}>{zone.name}</div>
+                          <div className="mono-micro muted" style={{ marginTop: '0.18rem' }}>
+                            {zone.regions.length > 0 ? zone.regions.join(', ') : 'All regions'}
+                            {zone.eta ? ` · ETA: ${zone.eta}` : ''}
+                          </div>
+                        </div>
+                        <div style={{ flexShrink: 0 }}>
+                          {zone.priceGrains === 0 ? (
+                            <span className="badge badge-olive">FREE SHIPPING</span>
+                          ) : (
+                            <ScrupleAmount grains={zone.priceGrains} size="sm" />
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="muted" style={{ fontSize: '0.92rem' }}>
+                    No fixed shipping zones configured — shipping rate and courier details will be
+                    confirmed directly with the seller inside your private order.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Structured Specifications Table */}
+            {listing.specs.length > 0 && (
+              <div className="panel" style={{ padding: '1.25rem 1.35rem' }}>
+                <h2 className="eyebrow" style={{ marginBottom: '0.75rem' }}>
+                  SPECIFICATIONS
+                </h2>
+                <dl className="ledger-dl">
+                  {listing.specs.map((spec, idx) => (
+                    <div key={`${spec.label}-${idx}`} className="ledger-row">
+                      <dt>{spec.label}</dt>
+                      <dd>{spec.value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
+
+            {/* Clickable Tags */}
+            {listing.tags.length > 0 && (
+              <div>
+                <div className="mono-micro muted" style={{ marginBottom: '0.45rem' }}>
+                  LISTING TAGS
+                </div>
+                <div className="listing-tags">
+                  {listing.tags.map((tag) => (
+                    <a
+                      key={tag}
+                      href={browsePath({ tag })}
+                      className="filter-pill"
+                      onClick={(e) => goLink(e, browsePath({ tag }))}
+                    >
+                      #{tag}
+                    </a>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Listing Reviews & Verified Reputation Section */}

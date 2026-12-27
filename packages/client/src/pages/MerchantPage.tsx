@@ -12,14 +12,15 @@ import { RailBadges } from '../components/RailBadges';
 import { ReviewSection } from '../components/ReviewSection';
 import { StarRating } from '../components/StarRating';
 import { isSafeHttpLink } from '../lib/content';
-import {
-  copyToClipboard,
-  explorerAddressUrl,
-  formatCount,
-  truncateMiddle,
-} from '../lib/format';
+import { copyToClipboard, formatCount } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
-import { messagesPath, sellPath } from '../lib/routes';
+import { merchantPath, messagesPath, sellPath } from '../lib/routes';
+import {
+  buildMerchantJsonLd,
+  SITE_NAME,
+  stripMarkdownForMeta,
+  usePageSeo,
+} from '../lib/seo';
 import { useAuth } from '../state/AuthContext';
 import { useMarketplace } from '../state/MarketplaceContext';
 import { useProfile } from '../state/useProfile';
@@ -32,7 +33,7 @@ export const MerchantPage: React.FC<{
 }> = ({ pubkey, onNavigate }) => {
   const { pubkey: viewerPubkey } = useAuth();
   const {
-    config,
+    publicLoaded,
     getStall,
     getListingsByMerchant,
     getMerchantReputation,
@@ -43,14 +44,12 @@ export const MerchantPage: React.FC<{
 
   const [tab, setTab] = useState<MerchantTab>('listings');
   const [copiedNpub, setCopiedNpub] = useState(false);
-  const [copiedAddr, setCopiedAddr] = useState(false);
   const [bannerFailed, setBannerFailed] = useState(false);
 
   useEffect(() => {
     setTab('listings');
     setBannerFailed(false);
     setCopiedNpub(false);
-    setCopiedAddr(false);
   }, [normPubkey]);
 
   const stall = useMemo(
@@ -78,25 +77,85 @@ export const MerchantPage: React.FC<{
     [getMerchantReputation, normPubkey],
   );
 
-  const acceptedRails = useMemo(() => {
-    if (stall?.acceptedRails && stall.acceptedRails.length > 0) {
-      return stall.acceptedRails;
-    }
-    const inferred = new Set<'xsl-l1' | 'xsl-ecash'>();
+  const acceptedMints = useMemo(() => {
+    const out = new Set<string>();
+    for (const m of stall?.ecashMints ?? []) out.add(m);
     for (const l of activeListings) {
-      for (const r of l.acceptedRails) inferred.add(r);
+      for (const m of l.ecashMints) out.add(m);
     }
-    return inferred.size > 0 ? Array.from(inferred) : (['xsl-l1'] as const);
+    return Array.from(out);
   }, [stall, activeListings]);
+
+  const displayName = normPubkey
+    ? stall?.name?.trim() || getDisplayName(normPubkey, profile)
+    : '';
+  const subtitle = stall?.tagline?.trim() || profile?.about?.trim() || '';
+  const bannerUrl = stall?.bannerUrl || profile?.banner || null;
+
+  const merchantDescription = useMemo(() => {
+    if (!normPubkey) return 'This storefront could not be found on Scruple Marketplace.';
+    const base = stripMarkdownForMeta(
+      subtitle ||
+        stall?.description?.trim() ||
+        `Shop listings from ${displayName} on ${SITE_NAME} with direct Scruple eCash payments.`,
+      140,
+    );
+    const countPart =
+      activeListings.length > 0
+        ? ` · ${activeListings.length} active ${activeListings.length === 1 ? 'listing' : 'listings'}.`
+        : '';
+    return `${base}${countPart}`;
+  }, [normPubkey, subtitle, stall?.description, displayName, activeListings.length]);
+
+  const merchantJsonLd = useMemo(() => {
+    if (!normPubkey || !reputation) return null;
+    return buildMerchantJsonLd({
+      pubkey: normPubkey,
+      name: displayName,
+      description: merchantDescription,
+      image: bannerUrl || stall?.avatarUrl || profile?.picture || null,
+      reputation,
+    });
+  }, [
+    normPubkey,
+    reputation,
+    displayName,
+    merchantDescription,
+    bannerUrl,
+    stall?.avatarUrl,
+    profile?.picture,
+  ]);
+
+  const hasStorefrontData = Boolean(stall || profile || merchantListings.length > 0);
+  usePageSeo({
+    enabled: !normPubkey || hasStorefrontData || publicLoaded,
+    title: normPubkey
+      ? `${displayName} — ${SITE_NAME}`
+      : `Storefront Not Found — ${SITE_NAME}`,
+    description: merchantDescription,
+    canonicalPath: normPubkey ? merchantPath(normPubkey) : '/merchant',
+    robots: normPubkey ? 'index, follow' : 'noindex, nofollow',
+    ogType: normPubkey ? 'profile' : 'website',
+    image: bannerUrl || stall?.avatarUrl || profile?.picture || null,
+    imageAlt: normPubkey ? `${displayName} — ${SITE_NAME}` : SITE_NAME,
+    jsonLd: normPubkey ? merchantJsonLd : null,
+  });
+
+  const goLink = (e: React.MouseEvent<HTMLAnchorElement>, path: string) => {
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+    e.preventDefault();
+    onNavigate(path);
+  };
 
   if (!normPubkey || !reputation) {
     return (
       <section className="page-section">
         <div className="container">
           <EmptyState
-            eyebrow="INVALID MERCHANT KEY"
+            headingAs="h1"
+            eyebrow="404 · STOREFRONT NOT FOUND"
             title="Storefront address not recognized"
-            description="Merchant routes require a valid 64-hex Nostr public key or npub."
+            description="This seller link is not valid. Check the URL or browse the catalog."
             actionLabel="RETURN TO CATALOG →"
             onAction={() => onNavigate('/')}
           />
@@ -106,9 +165,6 @@ export const MerchantPage: React.FC<{
   }
 
   const npub = pubkeyToNpub(normPubkey);
-  const displayName = stall?.name?.trim() || getDisplayName(normPubkey, profile);
-  const subtitle = stall?.tagline?.trim() || profile?.about?.trim() || '';
-  const bannerUrl = stall?.bannerUrl || profile?.banner || null;
   const websiteUrl = stall?.website || profile?.website || null;
   const safeWebsite = websiteUrl && isSafeHttpLink(websiteUrl) ? websiteUrl : null;
   const isOwner = Boolean(viewerPubkey && viewerPubkey === normPubkey);
@@ -118,15 +174,6 @@ export const MerchantPage: React.FC<{
     if (ok) {
       setCopiedNpub(true);
       setTimeout(() => setCopiedNpub(false), 1800);
-    }
-  };
-
-  const handleCopyAddress = async () => {
-    if (!stall?.xslAddress) return;
-    const ok = await copyToClipboard(stall.xslAddress);
-    if (ok) {
-      setCopiedAddr(true);
-      setTimeout(() => setCopiedAddr(false), 1800);
     }
   };
 
@@ -179,9 +226,7 @@ export const MerchantPage: React.FC<{
               />
               <div style={{ minWidth: 0 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                  <span className="eyebrow">
-                    {stall ? 'VERIFIED STOREFRONT · KIND 30017' : 'NOSTR MERCHANT IDENTITY'}
-                  </span>
+                  <span className="eyebrow">MERCHANT STOREFRONT</span>
                   {profile?.nip05 && (
                     <span className="badge badge-olive">{profile.nip05}</span>
                   )}
@@ -224,9 +269,9 @@ export const MerchantPage: React.FC<{
                     type="button"
                     className="btn btn-xs btn-subtle"
                     onClick={() => void handleCopyNpub()}
-                    title={`Copy ${npub}`}
+                    title={`Copy seller ID (${npub})`}
                   >
-                    {copiedNpub ? 'COPIED NPUB ✓' : `${truncateNpub(npub, 12, 8)} · COPY`}
+                    {copiedNpub ? 'COPIED ID ✓' : `${truncateNpub(npub, 12, 8)} · COPY`}
                   </button>
 
                   <ul className="middot-meta">
@@ -251,21 +296,21 @@ export const MerchantPage: React.FC<{
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
               {isOwner ? (
-                <button
-                  type="button"
+                <a
+                  href={sellPath()}
                   className="btn btn-sm"
-                  onClick={() => onNavigate(sellPath())}
+                  onClick={(e) => goLink(e, sellPath())}
                 >
                   MANAGE STOREFRONT →
-                </button>
+                </a>
               ) : (
-                <button
-                  type="button"
+                <a
+                  href={messagesPath(normPubkey)}
                   className="btn btn-sm"
-                  onClick={() => onNavigate(messagesPath(normPubkey))}
+                  onClick={(e) => goLink(e, messagesPath(normPubkey))}
                 >
-                  MESSAGE MERCHANT →
-                </button>
+                  MESSAGE SELLER →
+                </a>
               )}
             </div>
           </div>
@@ -298,9 +343,9 @@ export const MerchantPage: React.FC<{
               </div>
             </div>
             <div className="merchant-stat-cell">
-              <div className="mkt-ledger-label">VERIFIED ORDERS</div>
+              <div className="mkt-ledger-label">VERIFIED PURCHASES</div>
               <div className="mkt-ledger-val">{formatCount(reputation.verifiedOrderCount)}</div>
-              <div className="mkt-ledger-sub">MUTUAL KIND 30403 PROOFS</div>
+              <div className="mkt-ledger-sub">CONFIRMED BY BUYER &amp; SELLER</div>
             </div>
             <div className="merchant-stat-cell">
               <div className="mkt-ledger-label">POSITIVE FEEDBACK</div>
@@ -316,66 +361,22 @@ export const MerchantPage: React.FC<{
           </div>
         </header>
 
-        {/* Settlement Rails & Storefront Policies Grid */}
+        {/* Payment Method & Storefront Policies Grid */}
         <div className="merchant-policies-grid">
           <div className="panel" style={{ padding: '1rem 1.15rem' }}>
-            <div className="eyebrow" style={{ marginBottom: '0.65rem' }}>
-              SCRUPLE SETTLEMENT RAILS
-            </div>
+            <h2 className="eyebrow" style={{ marginBottom: '0.65rem' }}>
+              PAYMENT METHOD
+            </h2>
             <div style={{ marginBottom: '0.75rem' }}>
-              <RailBadges rails={acceptedRails} />
+              <RailBadges rails={['xsl-ecash']} />
             </div>
 
-            {stall?.xslAddress ? (
-              <div style={{ marginBottom: '0.65rem' }}>
-                <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
-                  DEFAULT L1 BECH32M ADDRESS
-                </div>
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: '0.45rem',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <code className="inline-code" title={stall.xslAddress}>
-                    {truncateMiddle(stall.xslAddress, 14, 10)}
-                  </code>
-                  <button
-                    type="button"
-                    className="btn btn-xs btn-ghost"
-                    onClick={() => void handleCopyAddress()}
-                  >
-                    {copiedAddr ? 'COPIED ✓' : 'COPY'}
-                  </button>
-                  <a
-                    href={explorerAddressUrl(
-                      stall.xslAddress,
-                      config.explorerUrl,
-                      config.scrupleNetwork,
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="mono-micro"
-                    style={{ color: 'var(--rust)', textDecoration: 'underline' }}
-                  >
-                    EXPLORER ↗
-                  </a>
-                </div>
-              </div>
-            ) : (
-              <p className="field-hint" style={{ marginTop: 0, marginBottom: '0.5rem' }}>
-                Merchant provides a fresh L1 receiving address upon accepting encrypted orders.
-              </p>
-            )}
-
-            {stall?.ecashMints && stall.ecashMints.length > 0 && (
+            {acceptedMints.length > 0 ? (
               <div>
                 <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
-                  ACCEPTED SIP-0002 ECASH MINTS
+                  ACCEPTED ECASH MINTS
                 </div>
-                {stall.ecashMints.map((mint) => (
+                {acceptedMints.map((mint) => (
                   <div
                     key={mint}
                     className="mono"
@@ -385,13 +386,17 @@ export const MerchantPage: React.FC<{
                   </div>
                 ))}
               </div>
+            ) : (
+              <p className="field-hint" style={{ marginTop: 0, marginBottom: 0 }}>
+                Accepts direct Scruple eCash tokens at checkout.
+              </p>
             )}
           </div>
 
           <div className="panel" style={{ padding: '1rem 1.15rem' }}>
-            <div className="eyebrow" style={{ marginBottom: '0.65rem' }}>
+            <h2 className="eyebrow" style={{ marginBottom: '0.65rem' }}>
               SHIPPING &amp; DISPATCH POLICY
-            </div>
+            </h2>
             {stall?.shippingOrigin && (
               <div className="mono-micro" style={{ color: 'var(--ink)', marginBottom: '0.45rem' }}>
                 SHIPS FROM: {stall.shippingOrigin}
@@ -404,12 +409,12 @@ export const MerchantPage: React.FC<{
           </div>
 
           <div className="panel" style={{ padding: '1rem 1.15rem' }}>
-            <div className="eyebrow" style={{ marginBottom: '0.65rem' }}>
+            <h2 className="eyebrow" style={{ marginBottom: '0.65rem' }}>
               RETURNS &amp; SERVICE TERMS
-            </div>
+            </h2>
             <p style={{ fontSize: '0.9rem', color: 'var(--ink-2)', whiteSpace: 'pre-wrap' }}>
               {stall?.returnPolicy?.trim() ||
-                'Direct peer-to-peer agreement between buyer and merchant. Message the merchant with any scope questions prior to checkout.'}
+                'Direct peer-to-peer agreement between buyer and seller. Message the seller with any questions before ordering.'}
             </p>
           </div>
         </div>
@@ -417,9 +422,9 @@ export const MerchantPage: React.FC<{
         {/* Storefront About / Bio (when configured) */}
         {stall?.description?.trim() && (
           <div className="panel" style={{ padding: '1.2rem 1.35rem', marginBottom: '1.5rem' }}>
-            <div className="eyebrow" style={{ marginBottom: '0.7rem' }}>
+            <h2 className="eyebrow" style={{ marginBottom: '0.7rem' }}>
               ABOUT {displayName.toUpperCase()}
-            </div>
+            </h2>
             <ContentRenderer content={stall.description} onNavigate={onNavigate} />
           </div>
         )}
@@ -463,15 +468,18 @@ export const MerchantPage: React.FC<{
                 onAction={() => onNavigate(isOwner ? sellPath() : '/')}
               />
             ) : (
-              <div className="listing-grid">
-                {activeListings.map((listing) => (
-                  <ListingCard
-                    key={listing.addressTag}
-                    listing={listing}
-                    onNavigate={onNavigate}
-                  />
-                ))}
-              </div>
+              <>
+                <h2 className="sr-only">Active Listings</h2>
+                <div className="listing-grid">
+                  {activeListings.map((listing) => (
+                    <ListingCard
+                      key={listing.addressTag}
+                      listing={listing}
+                      onNavigate={onNavigate}
+                    />
+                  ))}
+                </div>
+              </>
             )}
 
             {inactiveListings.length > 0 && (

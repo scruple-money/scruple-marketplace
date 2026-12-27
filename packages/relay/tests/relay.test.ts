@@ -299,7 +299,7 @@ describe('@scruple-marketplace/relay', () => {
       buildStallTemplate({
         name: 'Foundry Hardware',
         tagline: 'RandomX rigs and air-gapped signers',
-        acceptedRails: ['xsl-l1', 'xsl-ecash'],
+        acceptedRails: ['xsl-ecash'],
       }),
     );
     const stallOk = await writer.publish(stall);
@@ -314,7 +314,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'physical',
         category: 'hardware-electronics',
         priceGrains: 250_000_000,
-        acceptedRails: ['xsl-l1', 'xsl-ecash'],
+        acceptedRails: ['xsl-ecash'],
         stock: 5,
         condition: 'new',
         tags: ['randomx', 'hardware'],
@@ -357,7 +357,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'service',
         category: 'code-review-audit',
         priceGrains: 500_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
       }),
     );
 
@@ -399,7 +399,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'physical',
         category: 'hardware-electronics',
         priceGrains: 100_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
       }),
     );
     const spoofOk = await client.publish(bobsListing);
@@ -561,7 +561,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'physical',
         category: 'hardware-electronics',
         priceGrains: 300_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
         tags: ['randomx', 'mining'],
         createdAt: now - 100,
       }),
@@ -589,7 +589,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'service',
         category: 'code-review-audit',
         priceGrains: 900_000_000,
-        acceptedRails: ['xsl-l1', 'xsl-ecash'],
+        acceptedRails: ['xsl-ecash'],
         tags: ['randomx', 'security'],
         createdAt: now - 10,
       }),
@@ -672,7 +672,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'physical',
         category: 'home-goods',
         priceGrains: 30_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
       }),
     );
     const matchingLive = merchantA.sign(
@@ -748,7 +748,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'physical',
         category: 'art-collectibles',
         priceGrains: 100_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
         status: 'active',
         createdAt: now - 20,
       }),
@@ -764,7 +764,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'physical',
         category: 'art-collectibles',
         priceGrains: 150_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
         status: 'paused',
         createdAt: now - 10,
       }),
@@ -851,6 +851,58 @@ describe('@scruple-marketplace/relay', () => {
       content: 'Missing price',
     });
     expect((await mClient.publish(badListing))[2]).toBe(false);
+
+    // L1 payment rail strictly rejected at relay gate for both listings (30402) and stalls (30017)
+    const l1Listing = merchant.sign({
+      kind: NOSTR_KINDS.LISTING,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['d', 'l1-rejected-listing'],
+        ['title', 'Layer 1 Listing Attempt'],
+        ['price', '5', 'XSL'],
+        ['price_grains', '500000000'],
+        ['type', 'physical'],
+        ['category', 'hardware-electronics'],
+        ['rail', 'xsl-l1'],
+      ],
+      content: 'Attempting L1 settlement.',
+    });
+    const l1ListingRes = await mClient.publish(l1Listing);
+    expect(l1ListingRes[2]).toBe(false);
+    expect(l1ListingRes[3]).toBe('invalid: Scruple Marketplace accepts eCash (xsl-ecash) only');
+
+    const dualRailListing = merchant.sign({
+      kind: NOSTR_KINDS.LISTING,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['d', 'dual-rejected-listing'],
+        ['title', 'Dual Rail Listing Attempt'],
+        ['price', '5', 'XSL'],
+        ['price_grains', '500000000'],
+        ['type', 'physical'],
+        ['category', 'hardware-electronics'],
+        ['rail', 'xsl-l1'],
+        ['rail', 'xsl-ecash'],
+      ],
+      content: 'Attempting dual rail settlement.',
+    });
+    const dualRes = await mClient.publish(dualRailListing);
+    expect(dualRes[2]).toBe(false);
+    expect(dualRes[3]).toBe('invalid: Scruple Marketplace accepts eCash (xsl-ecash) only');
+
+    const l1Stall = merchant.sign({
+      kind: NOSTR_KINDS.MERCHANT_STALL,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['d', 'l1-stall'],
+        ['name', 'Layer 1 Stall'],
+        ['rail', 'xsl-l1'],
+      ],
+      content: 'Attempting L1 stall.',
+    });
+    const l1StallRes = await mClient.publish(l1Stall);
+    expect(l1StallRes[2]).toBe(false);
+    expect(l1StallRes[3]).toBe('invalid: Scruple Marketplace accepts eCash (xsl-ecash) only');
 
     // Valid kind: 30403 privacy-preserving receipt accepted
     const cleanReceipt = buyer.sign(
@@ -1090,7 +1142,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'physical',
         category: 'hardware-electronics',
         priceGrains: 420_000_000,
-        acceptedRails: ['xsl-l1', 'xsl-ecash'],
+        acceptedRails: ['xsl-ecash'],
         stock: 3,
         tags: ['sqisign', 'vault'],
       }),
@@ -1194,7 +1246,7 @@ describe('@scruple-marketplace/relay', () => {
       listingType: 'physical' as const,
       category: 'home-goods',
       priceGrains: 180_000_000,
-      acceptedRails: ['xsl-l1', 'xsl-ecash'] as const,
+      acceptedRails: ['xsl-ecash'] as const,
       stock: 4,
       condition: 'handmade' as const,
       images: ['/media/' + 'a'.repeat(64) + '.png'],
@@ -1333,7 +1385,7 @@ describe('@scruple-marketplace/relay', () => {
         listingType: 'physical',
         category: 'art-collectibles',
         priceGrains: 100_000_000,
-        acceptedRails: ['xsl-l1'],
+        acceptedRails: ['xsl-ecash'],
         createdAt: now - 25,
       }),
     );

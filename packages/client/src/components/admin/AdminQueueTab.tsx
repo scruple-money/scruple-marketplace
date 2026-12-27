@@ -463,12 +463,6 @@ const ModerationQueueCard: React.FC<QueueCardProps> = ({ item, onNavigate, onAct
                 </div>
               )}
               <dl className="ledger-dl">
-                {stall.xslAddress && (
-                  <div className="ledger-row">
-                    <dt>L1 ADDRESS</dt>
-                    <dd>{stall.xslAddress}</dd>
-                  </div>
-                )}
                 {stall.ecashMints.length > 0 && (
                   <div className="ledger-row">
                     <dt>ECASH MINTS</dt>
@@ -584,12 +578,6 @@ const ModerationQueueCard: React.FC<QueueCardProps> = ({ item, onNavigate, onAct
                     <dt>SLUG (`d`)</dt>
                     <dd>{listing.slug}</dd>
                   </div>
-                  {listing.xslAddress && (
-                    <div className="ledger-row">
-                      <dt>L1 OVERRIDE</dt>
-                      <dd>{truncateMiddle(listing.xslAddress, 14, 10)}</dd>
-                    </div>
-                  )}
                   {listing.ecashMints.length > 0 && (
                     <div className="ledger-row">
                       <dt>MINT OVERRIDE</dt>

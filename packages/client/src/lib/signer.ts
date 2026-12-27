@@ -217,7 +217,7 @@ export class Nip07Signer implements NostrSigner {
       typeof resolved.signEvent !== 'function'
     ) {
       throw new Error(
-        'No NIP-07 Nostr browser extension detected. Install Sidecar, Alby, or nos2x, connect via bunker://, or create a Local Session Keypair.',
+        'No browser extension detected. Install Alby, nos2x, or Sidecar, connect a Remote Signer, or create a Quick Account.',
       );
     }
     this.provider = resolved;
@@ -259,7 +259,7 @@ export class Nip07Signer implements NostrSigner {
   async nip44Encrypt(peerPubkey: string, plaintext: string): Promise<string> {
     if (!this.supportsNip44) {
       throw new Error(
-        'Your NIP-07 extension does not support NIP-44 encryption (required for private orders and messages). Update your extension or use bunker:// or a local session keypair.',
+        'Your browser extension does not support end-to-end encryption (required for private orders and messages). Update your extension or use a Remote Signer or Quick Account.',
       );
     }
     const normalizedPeer = normalizePubkey(peerPubkey);
@@ -276,7 +276,7 @@ export class Nip07Signer implements NostrSigner {
   async nip44Decrypt(peerPubkey: string, ciphertext: string): Promise<string> {
     if (!this.supportsNip44) {
       throw new Error(
-        'Your NIP-07 extension does not support NIP-44 decryption (required for private orders and messages).',
+        'Your browser extension does not support end-to-end decryption (required for private orders and messages).',
       );
     }
     const normalizedPeer = normalizePubkey(peerPubkey);
@@ -364,7 +364,7 @@ export class Nip46BunkerSigner implements NostrSigner {
     });
 
     try {
-      options.onStatus?.('Connecting to remote NIP-46 bunker signer…');
+      options.onStatus?.('Connecting to remote signer…');
       await bunker.connect();
       options.onStatus?.('Fetching public key from remote signer…');
       const rawPubkey = await bunker.getPublicKey();

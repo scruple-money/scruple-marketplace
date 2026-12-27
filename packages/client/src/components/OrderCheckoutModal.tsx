@@ -1,13 +1,10 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DUST_FLOOR_GRAINS_NUMBER,
   formatGrains,
   formatPriceXsl,
-  isBelowL1DustFloor,
   SCRUPLE_SYMBOL,
   type MarketplaceListing,
   type OrderStepCreated,
-  type ScrupleRail,
   type ShippingAddress,
   type ShippingZone,
 } from '@scruple-marketplace/shared';
@@ -52,7 +49,6 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
   const merchantProfile = useProfile(listing?.pubkey ?? null);
 
   const [quantity, setQuantity] = useState(1);
-  const [selectedRail, setSelectedRail] = useState<ScrupleRail>('xsl-l1');
   const [selectedZoneId, setSelectedZoneId] = useState<string>('');
   const [shippingAddress, setShippingAddress] = useState<ShippingAddress>(EMPTY_SHIPPING);
   const [projectBrief, setProjectBrief] = useState('');
@@ -60,15 +56,18 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Reset modal form state cleanly whenever the modal opens or listing changes
+  const wasOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Initialize modal form state strictly on closed -> open transitions so parent re-renders never wipe typed input
   useEffect(() => {
-    if (!open || !listing) return;
+    const isActive = open && Boolean(listing);
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = isActive;
+    if (!isActive || wasOpen || !listing) return;
+
     setQuantity(1);
-    const defaultRail: ScrupleRail =
-      isBelowL1DustFloor(listing.priceGrains) && listing.acceptedRails.includes('xsl-ecash')
-        ? 'xsl-ecash'
-        : (listing.acceptedRails[0] ?? 'xsl-l1');
-    setSelectedRail(defaultRail);
     setSelectedZoneId(listing.shippingZones[0]?.id ?? '');
     setShippingAddress(EMPTY_SHIPPING);
     setProjectBrief('');
@@ -81,11 +80,11 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
   useEffect(() => {
     if (!open || authModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !submitting) onClose();
+      if (e.key === 'Escape' && !submitting) onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, authModalOpen, submitting, onClose]);
+  }, [open, authModalOpen, submitting]);
 
   const stall = useMemo(
     () => (listing ? getStall(listing.pubkey, listing.stallId ?? undefined) : null),
@@ -107,7 +106,6 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
   const subtotalGrains = listing.priceGrains * clampedQuantity;
   const shippingGrains = isPhysical && selectedZone ? selectedZone.priceGrains : 0;
   const totalGrains = subtotalGrains + shippingGrains;
-  const belowL1Dust = isBelowL1DustFloor(totalGrains);
 
   const hasValidSigner = Boolean(pubkey && signer && supportsNip44);
   const isSelfListing = Boolean(pubkey && pubkey === listing.pubkey);
@@ -189,7 +187,7 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
         unitPriceGrains: listing.priceGrains,
         shippingGrains,
         totalGrains,
-        rail: selectedRail,
+        rail: 'xsl-ecash',
         ...(selectedZone
           ? { shippingZoneId: selectedZone.id, shippingZoneName: selectedZone.name }
           : {}),
@@ -224,7 +222,7 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
         <div className="modal-head">
           <div>
             <div className="eyebrow" style={{ marginBottom: '0.3rem' }}>
-              PRIVATE ORDER · NIP-59 GIFT WRAP
+              PRIVATE CHECKOUT · END-TO-END ENCRYPTED
             </div>
             <h2 id="checkout-modal-title" className="modal-title">
               Encrypted Checkout
@@ -334,23 +332,23 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
               </div>
             </div>
 
-            {/* Auth / NIP-44 Requirement Callout */}
+            {/* Auth / Encryption Requirement Callout */}
             {!hasValidSigner && (
               <div className="callout callout-gold" role="alert">
                 <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.35rem' }}>
-                  NIP-44 / NIP-59 ENCRYPTION REQUIRED
+                  SIGN IN REQUIRED FOR PRIVATE CHECKOUT
                 </div>
                 <p style={{ marginBottom: '0.75rem' }}>
                   {!pubkey
-                    ? 'Sign in with a Nostr signer (NIP-07 extension, NIP-46 bunker, or instant Local Session Keypair) to place an end-to-end encrypted order.'
-                    : 'Your active Nostr signer does not support NIP-44 encryption. Switch to a NIP-44 capable extension, remote bunker, or Local Session Keypair to send private NIP-59 orders.'}
+                    ? 'Sign in with a browser extension, remote signer, or Quick Account to place an end-to-end encrypted order.'
+                    : 'Your active account signer does not support end-to-end encryption. Switch to a supported browser extension, remote signer, or Quick Account to place private orders.'}
                 </p>
                 <button
                   type="button"
                   className="btn btn-sm"
                   onClick={openAuthModal}
                 >
-                  {pubkey ? 'SWITCH SIGNER →' : 'SIGN IN WITH NOSTR →'}
+                  {pubkey ? 'SWITCH ACCOUNT →' : 'SIGN IN →'}
                 </button>
               </div>
             )}
@@ -361,8 +359,8 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
                 <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
                   OWN LISTING DETECTED
                 </div>
-                You are signed in as the merchant who published this listing. Switch to a separate
-                buyer identity to test encrypted checkout.
+                You are signed in as the seller who published this listing. Switch to a separate
+                buyer account to place an order.
               </div>
             )}
 
@@ -376,19 +374,19 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
               </div>
             )}
 
-            {/* Non-Custodial Privacy Notice */}
+            {/* Direct Payment Privacy Notice */}
             <div className="callout callout-olive">
               <div className="mono-label" style={{ color: 'var(--olive)', marginBottom: '0.25rem' }}>
-                NON-CUSTODIAL · END-TO-END ENCRYPTED (NIP-44 / NIP-59)
+                DIRECT SCRUPLE ECASH · END-TO-END ENCRYPTED
               </div>
-              Shipping addresses, project briefs, L1 transaction proofs, and SIP-0002 eCash bearer
-              notes travel exclusively inside NIP-59 gift wraps between you and the merchant. The
-              marketplace relay never sees plaintext order data and never holds custody of funds.
+              Your shipping address, project details, and Scruple eCash payment tokens are
+              end-to-end encrypted between you and the seller. No middleman can read your details or
+              hold your funds.
             </div>
 
             {hasValidSigner && !isSelfListing && !isUnavailable && (
               <>
-                {/* Quantity + Payment Rail */}
+                {/* Quantity + Scruple eCash Payment Info */}
                 <div className="form-grid-2" style={{ alignItems: 'start' }}>
                   <div className="field-group" style={{ marginBottom: 0 }}>
                     <label htmlFor="checkout-quantity" className="field-label">
@@ -439,85 +437,28 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
                   </div>
 
                   <div className="field-group" style={{ marginBottom: 0 }}>
-                    <span className="field-label">PAYMENT RAIL</span>
+                    <span className="field-label">PAYMENT METHOD</span>
                     <div
-                      className="rail-toggle-grid"
-                      style={
-                        listing.acceptedRails.length === 1
-                          ? { gridTemplateColumns: '1fr' }
-                          : undefined
-                      }
+                      className="panel"
+                      style={{
+                        padding: '0.62rem 0.85rem',
+                        background: 'var(--paper)',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                      }}
                     >
-                      {listing.acceptedRails.includes('xsl-l1') && (
-                        <button
-                          type="button"
-                          className={`rail-toggle-btn ${selectedRail === 'xsl-l1' ? 'selected' : ''}`}
-                          aria-pressed={selectedRail === 'xsl-l1'}
-                          disabled={submitting}
-                          onClick={() => setSelectedRail('xsl-l1')}
-                        >
-                          <span>
-                            LAYER 1 XSL
-                            <span
-                              className="mono-micro muted"
-                              style={{ display: 'block', marginTop: '0.15rem' }}
-                            >
-                              On-Chain Bech32m
-                            </span>
-                          </span>
-                          <span>{selectedRail === 'xsl-l1' ? '●' : '○'}</span>
-                        </button>
-                      )}
-                      {listing.acceptedRails.includes('xsl-ecash') && (
-                        <button
-                          type="button"
-                          className={`rail-toggle-btn ${selectedRail === 'xsl-ecash' ? 'selected' : ''}`}
-                          aria-pressed={selectedRail === 'xsl-ecash'}
-                          disabled={submitting}
-                          onClick={() => setSelectedRail('xsl-ecash')}
-                        >
-                          <span>
-                            SIP-0002 ECASH
-                            <span
-                              className="mono-micro muted"
-                              style={{ display: 'block', marginTop: '0.15rem' }}
-                            >
-                              Instant Bearer Note
-                            </span>
-                          </span>
-                          <span>{selectedRail === 'xsl-ecash' ? '●' : '○'}</span>
-                        </button>
-                      )}
+                      <div>
+                        <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--ink)' }}>
+                          Scruple eCash
+                        </div>
+                        <div className="mono-micro muted">Instant Direct Payment</div>
+                      </div>
+                      <RailBadges rails={['xsl-ecash']} selectedRail="xsl-ecash" compact />
                     </div>
                   </div>
                 </div>
-
-                {/* Sub-Dust Floor Gold Warning */}
-                {selectedRail === 'xsl-l1' && belowL1Dust && (
-                  <div className="callout callout-gold" role="status">
-                    <div
-                      className="mono-label"
-                      style={{ color: 'var(--gold)', marginBottom: '0.3rem' }}
-                    >
-                      BELOW LAYER 1 DUST FLOOR ({formatGrains(DUST_FLOOR_GRAINS_NUMBER)})
-                    </div>
-                    <p style={{ marginBottom: listing.acceptedRails.includes('xsl-ecash') ? '0.65rem' : 0 }}>
-                      This order total ({formatGrains(totalGrains)}) is below Scruple Layer 1&apos;s
-                      standard 5,000-grain dust floor (0.00005 {SCRUPLE_SYMBOL}). We recommend{' '}
-                      <strong>SIP-0002 eCash</strong>, which settles sub-dust payments instantly down
-                      to 2 grains.
-                    </p>
-                    {listing.acceptedRails.includes('xsl-ecash') && (
-                      <button
-                        type="button"
-                        className="btn btn-sm btn-subtle"
-                        onClick={() => setSelectedRail('xsl-ecash')}
-                      >
-                        SWITCH TO SIP-0002 ECASH →
-                      </button>
-                    )}
-                  </div>
-                )}
 
                 {/* Physical Listing: Shipping Zone + Encrypted Shipping Address */}
                 {isPhysical ? (
@@ -590,7 +531,7 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
                         }}
                       >
                         <span className="mono-label">ENCRYPTED SHIPPING ADDRESS</span>
-                        <span className="badge badge-olive">NIP-59 E2EE ONLY</span>
+                        <span className="badge badge-olive">END-TO-END ENCRYPTED</span>
                       </div>
 
                       <div className="form-grid-2">
@@ -822,8 +763,8 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
 
                 {/* Live Itemized Total Receipt */}
                 <div className="receipt">
-                  <span className="stamp stamp-olive">NON-CUSTODIAL</span>
-                  <div className="receipt-header">ITEMIZED ORDER LEDGER</div>
+                  <span className="stamp stamp-olive">DIRECT PEER-TO-PEER</span>
+                  <div className="receipt-header">ITEMIZED ORDER SUMMARY</div>
                   <dl className="ledger-dl">
                     <div className="ledger-row">
                       <dt>
@@ -847,9 +788,9 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
                       </div>
                     )}
                     <div className="ledger-row">
-                      <dt>SETTLEMENT RAIL</dt>
+                      <dt>PAYMENT METHOD</dt>
                       <dd>
-                        <RailBadges rails={[selectedRail]} selectedRail={selectedRail} />
+                        <RailBadges rails={['xsl-ecash']} selectedRail="xsl-ecash" />
                       </dd>
                     </div>
                     <div className="ledger-row" style={{ alignItems: 'center', paddingTop: '0.8rem' }}>

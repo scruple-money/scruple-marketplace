@@ -37,7 +37,7 @@
   --brand-sub-ink: #a83a1e;
 
   /* Surfaces, controls & chrome */
-  --header-bg: rgba(243, 239, 228, 0.9);
+  --header-bg: rgba(243, 239, 228, 0.97);
   --surface-tint: rgba(23, 20, 13, 0.03);
   --surface-zebra: rgba(23, 20, 13, 0.024);
   --surface-hover-tint: rgba(23, 20, 13, 0.04);
@@ -137,7 +137,7 @@
   --brand-sub-ink: #e08a69;
 
   /* Surfaces, controls & chrome */
-  --header-bg: rgba(5, 4, 4, 0.88);
+  --header-bg: rgba(5, 4, 4, 0.96);
   --surface-tint: rgba(216, 209, 196, 0.025);
   --surface-zebra: rgba(216, 209, 196, 0.02);
   --surface-hover-tint: rgba(216, 209, 196, 0.045);

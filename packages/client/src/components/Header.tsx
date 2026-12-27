@@ -107,7 +107,14 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
   const isAdminActive = currentPath === '/admin' || currentPath.startsWith('/admin/');
 
   const modeLabel =
-    mode === 'bunker' ? 'NIP-46 BUNKER' : mode === 'local' ? 'LOCAL SESSION' : 'NIP-07 EXT';
+    mode === 'bunker' ? 'REMOTE SIGNER' : mode === 'local' ? 'QUICK ACCOUNT' : 'BROWSER EXT';
+
+  const connectionLabel =
+    relayState.state === 'authenticated' || relayState.state === 'connected'
+      ? 'LIVE'
+      : relayState.state === 'connecting' || relayState.state === 'authenticating'
+        ? 'CONNECTING…'
+        : 'OFFLINE';
 
   const relayDotClass =
     relayState.state === 'authenticated' || relayState.state === 'connected'
@@ -232,10 +239,12 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
                         <span className="badge badge-neutral">{modeLabel}</span>
                         <span
                           className={`badge ${
-                            relayState.authenticated ? 'badge-olive' : 'badge-gold'
+                            relayState.authenticated || relayState.state === 'connected'
+                              ? 'badge-olive'
+                              : 'badge-gold'
                           }`}
                         >
-                          {relayState.state.toUpperCase()}
+                          {connectionLabel}
                         </span>
                       </div>
                     </div>
@@ -270,7 +279,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
                         onNavigate(ordersPath());
                       }}
                     >
-                      <span>ORDERS &amp; SETTLEMENT</span>
+                      <span>YOUR ORDERS</span>
                       <span>→</span>
                     </button>
                     {showAdminNav && (
@@ -294,7 +303,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
                       className="profile-dropdown-item"
                       onClick={() => void handleCopyNpub()}
                     >
-                      <span>{copiedNpub ? 'COPIED NPUB ✓' : 'COPY NPUB'}</span>
+                      <span>{copiedNpub ? 'COPIED ID ✓' : 'COPY ACCOUNT ID'}</span>
                       <span>⎘</span>
                     </button>
                     {mode === 'local' && (
@@ -303,7 +312,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
                         className="profile-dropdown-item"
                         onClick={() => void handleCopyNsec()}
                       >
-                        <span>{copiedNsec ? 'COPIED NSEC ✓' : 'EXPORT LOCAL NSEC'}</span>
+                        <span>{copiedNsec ? 'COPIED KEY ✓' : 'EXPORT ACCOUNT KEY'}</span>
                         <span>🔑</span>
                       </button>
                     )}
@@ -316,7 +325,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
                           reconnectRelay();
                         }}
                       >
-                        <span>RECONNECT RELAY</span>
+                        <span>RECONNECT</span>
                         <span>↻</span>
                       </button>
                     )}
@@ -377,7 +386,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
               </a>
               <a href={sellPath()} className="mobile-nav-link" onClick={(e) => navClick(e, sellPath())}>
                 <span className="idx">02</span>
-                <span className="label">Sell &amp; My Stall</span>
+                <span className="label">Sell &amp; Storefront</span>
               </a>
               <a href={ordersPath()} className="mobile-nav-link" onClick={(e) => navClick(e, ordersPath())}>
                 <span className="idx">03</span>
@@ -420,7 +429,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
                     void signOut();
                   }}
                 >
-                  SIGN OUT / SWITCH IDENTITY
+                  SIGN OUT / SWITCH ACCOUNT
                 </button>
               ) : (
                 <button
@@ -432,7 +441,7 @@ export const Header: React.FC<HeaderProps> = ({ currentPath, onNavigate }) => {
                     openAuthModal();
                   }}
                 >
-                  SIGN IN WITH NOSTR →
+                  SIGN IN →
                 </button>
               )}
             </div>

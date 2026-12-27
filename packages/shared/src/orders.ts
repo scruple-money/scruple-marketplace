@@ -1,7 +1,7 @@
 import {
   extractScashToken,
-  parseScashToken,
   summarizeScashToken,
+  validateBearerScashToken,
   type DecodedScashSummary,
 } from './ecash.js';
 import {
@@ -97,6 +97,7 @@ export interface OrderStepAccepted {
   rail?: ScrupleRail;
   paymentAddress?: string;
   ecashMintUrl?: string;
+  ecashMints?: string[];
   estimatedFulfillment?: string;
   merchantNote?: string;
 }
@@ -357,7 +358,7 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
         };
       }
       if (!isScrupleRail(p.rail)) {
-        return { ok: false, error: 'order_created requires a valid Scruple rail.' };
+        return { ok: false, error: 'Scruple Marketplace accepts eCash (xsl-ecash) payments only.' };
       }
       if (p.shippingAddress !== undefined) {
         const addrRes = validateShippingAddress(p.shippingAddress);
@@ -380,7 +381,7 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
 
     case 'order_accepted': {
       if (p.rail !== undefined && !isScrupleRail(p.rail)) {
-        return { ok: false, error: 'order_accepted rail must be "xsl-l1" or "xsl-ecash".' };
+        return { ok: false, error: 'order_accepted rail must be "xsl-ecash".' };
       }
       if (p.paymentAddress !== undefined && p.paymentAddress !== '') {
         if (typeof p.paymentAddress !== 'string' || !parseScrupleAddress(p.paymentAddress).ok) {
@@ -390,6 +391,19 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
       if (p.ecashMintUrl !== undefined && p.ecashMintUrl !== '') {
         if (!isValidMintUrl(p.ecashMintUrl)) {
           return { ok: false, error: 'order_accepted ecashMintUrl must be a valid mint URL.' };
+        }
+      }
+      if (p.ecashMints !== undefined) {
+        if (!Array.isArray(p.ecashMints)) {
+          return { ok: false, error: 'order_accepted ecashMints must be an array of mint URLs.' };
+        }
+        for (const mint of p.ecashMints) {
+          if (!isValidMintUrl(mint)) {
+            return {
+              ok: false,
+              error: `order_accepted ecashMints contains invalid mint URL: ${String(mint)}.`,
+            };
+          }
         }
       }
       if (p.estimatedFulfillment !== undefined && typeof p.estimatedFulfillment !== 'string') {
@@ -410,38 +424,30 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
 
     case 'payment_sent': {
       if (!isScrupleRail(p.rail)) {
-        return { ok: false, error: 'payment_sent requires rail ("xsl-l1" or "xsl-ecash").' };
+        return { ok: false, error: 'payment_sent requires rail "xsl-ecash".' };
       }
       if (p.amountGrains !== undefined && !isPositiveSafeInt(p.amountGrains)) {
         return { ok: false, error: 'payment_sent amountGrains must be a positive safe integer.' };
       }
-      if (p.rail === 'xsl-l1') {
-        if (typeof p.txid !== 'string' || !isHex64(p.txid.trim())) {
-          return { ok: false, error: 'xsl-l1 payment_sent requires a 64-character hex txid.' };
-        }
-      } else {
-        if (typeof p.ecashToken !== 'string') {
-          return { ok: false, error: 'xsl-ecash payment_sent requires a valid scashA... ecashToken.' };
-        }
-        const extracted = extractScashToken(p.ecashToken);
-        if (!extracted || !parseScashToken(extracted).ok) {
-          return {
-            ok: false,
-            error: 'xsl-ecash payment_sent ecashToken failed SIP-0002 BLAKE3 validation.',
-          };
-        }
+      if (typeof p.ecashToken !== 'string') {
+        return { ok: false, error: 'xsl-ecash payment_sent requires a valid scashA... ecashToken.' };
+      }
+      const extracted = extractScashToken(p.ecashToken);
+      if (!extracted) {
+        return {
+          ok: false,
+          error: 'xsl-ecash payment_sent requires a valid scashA... ecashToken.',
+        };
+      }
+      const bearerCheck = validateBearerScashToken(extracted);
+      if (!bearerCheck.ok) {
+        return {
+          ok: false,
+          error: `xsl-ecash payment_sent ecashToken is invalid: ${bearerCheck.error}`,
+        };
       }
       if (p.txid !== undefined && (typeof p.txid !== 'string' || !isHex64(p.txid.trim()))) {
         return { ok: false, error: 'txid must be a 64-character hex string.' };
-      }
-      if (p.ecashToken !== undefined) {
-        if (typeof p.ecashToken !== 'string') {
-          return { ok: false, error: 'ecashToken must be a string.' };
-        }
-        const extracted = extractScashToken(p.ecashToken);
-        if (!extracted || !parseScashToken(extracted).ok) {
-          return { ok: false, error: 'ecashToken must be a valid scashA... token.' };
-        }
       }
       if (p.note !== undefined && typeof p.note !== 'string') {
         return { ok: false, error: 'note must be a string.' };
@@ -451,7 +457,7 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
 
     case 'payment_confirmed': {
       if (p.rail !== undefined && !isScrupleRail(p.rail)) {
-        return { ok: false, error: 'payment_confirmed rail must be "xsl-l1" or "xsl-ecash".' };
+        return { ok: false, error: 'payment_confirmed rail must be "xsl-ecash".' };
       }
       if (p.txid !== undefined && (typeof p.txid !== 'string' || !isHex64(p.txid.trim()))) {
         return { ok: false, error: 'payment_confirmed txid must be a 64-character hex string.' };
@@ -570,6 +576,18 @@ export function parseOrderStepJson(raw: string | unknown): OrderStepPayload | nu
       }
       if (typeof p.ecashMintUrl === 'string' && p.ecashMintUrl.trim()) {
         out.ecashMintUrl = p.ecashMintUrl.trim().replace(/\/+$/, '');
+      }
+      if (Array.isArray(p.ecashMints)) {
+        const cleanMints = Array.from(
+          new Set(
+            p.ecashMints
+              .filter((m): m is string => typeof m === 'string' && isValidMintUrl(m))
+              .map((m) => m.trim().replace(/\/+$/, '')),
+          ),
+        );
+        if (cleanMints.length > 0) {
+          out.ecashMints = cleanMints;
+        }
       }
       if (typeof p.estimatedFulfillment === 'string' && p.estimatedFulfillment.trim()) {
         out.estimatedFulfillment = p.estimatedFulfillment.trim();
@@ -881,6 +899,9 @@ export function reduceOrderTimeline(
           if (payload.rail) rail = payload.rail;
           if (payload.paymentAddress) merchantPaymentAddress = payload.paymentAddress;
           if (payload.ecashMintUrl) merchantEcashMintUrl = payload.ecashMintUrl;
+          else if (payload.ecashMints && payload.ecashMints.length > 0) {
+            merchantEcashMintUrl = payload.ecashMints[0]!;
+          }
           if (payload.estimatedFulfillment) estimatedFulfillment = payload.estimatedFulfillment;
           accepted = true;
         }

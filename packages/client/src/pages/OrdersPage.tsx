@@ -9,6 +9,7 @@ import { StatusBadge } from '../components/StatusBadge';
 import { formatRelativeTime } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { ordersPath } from '../lib/routes';
+import { SITE_NAME, usePageSeo } from '../lib/seo';
 import { useAuth } from '../state/AuthContext';
 import { useMarketplace } from '../state/MarketplaceContext';
 import { useHydrateProfiles } from '../state/useProfile';
@@ -106,20 +107,32 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
     }
   }, [activeOrder?.orderId, activeOrder?.updatedAt, markOrderRead]);
 
-  // Auth / NIP-44 Guard
+  usePageSeo({
+    title:
+      selectedOrderId && activeOrder
+        ? `Order: ${activeOrder.listingTitle} — ${SITE_NAME}`
+        : `Your Orders — ${SITE_NAME}`,
+    description: 'View and manage your private Scruple Marketplace orders, payments, and deliveries.',
+    canonicalPath: selectedOrderId ? ordersPath(selectedOrderId) : ordersPath(),
+    robots: 'noindex, nofollow',
+    jsonLd: null,
+  });
+
+  // Auth / Encryption Guard
   if (!pubkey || !signer || !supportsNip44) {
     return (
       <section className="page-section">
         <div className="container">
           <EmptyState
-            eyebrow="05 / ENCRYPTED ORDERS"
-            title="Sign in to view encrypted orders"
+            headingAs="h1"
+            eyebrow="05 / YOUR ORDERS"
+            title="Sign in to view your orders"
             description={
               !pubkey
-                ? 'Private orders and non-custodial L1 / SIP-0002 eCash settlement steps are delivered via NIP-59 gift wraps. Connect a NIP-44 capable Nostr signer to decrypt your order ledger.'
-                : 'Your active Nostr signer does not support NIP-44 encryption. Switch to a NIP-44 capable extension, remote bunker, or Local Session Keypair to access your encrypted orders.'
+                ? 'Your orders, shipping addresses, and Scruple eCash payment details are end-to-end encrypted. Sign in to view and manage your purchases and sales.'
+                : 'Your active account signer does not support end-to-end encryption. Switch to a supported browser extension, remote signer, or Quick Account to view your private orders.'
             }
-            actionLabel={pubkey ? 'SWITCH SIGNER →' : 'SIGN IN WITH NOSTR →'}
+            actionLabel={pubkey ? 'SWITCH ACCOUNT →' : 'SIGN IN →'}
             onAction={openAuthModal}
           />
         </div>
@@ -134,22 +147,22 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         <header className="sell-dashboard-head">
           <div>
             <div className="eyebrow" style={{ marginBottom: '0.45rem' }}>
-              05 / ENCRYPTED ORDERS
+              05 / YOUR ORDERS
             </div>
             <h1
               className="display"
               style={{ fontSize: 'clamp(2rem, 4vw, 3rem)', color: 'var(--ink)' }}
             >
-              Orders &amp; <em>Settlement</em> Workbench
+              Your <em>Orders</em>
             </h1>
             <p className="muted" style={{ marginTop: '0.45rem', maxWidth: '62ch' }}>
-              Every order step travels inside NIP-44 / NIP-59 gift wraps between buyer and merchant.
-              Settle directly on Scruple Layer 1 or with SIP-0002 eCash — zero marketplace custody.
+              Every order step is end-to-end encrypted between buyer and seller. Pay directly with
+              Scruple eCash — funds go straight to the seller.
             </p>
           </div>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-            <span className="badge badge-olive">NIP-59 E2EE ACTIVE</span>
+            <span className="badge badge-olive">END-TO-END ENCRYPTED</span>
             {counts.actionNeeded > 0 && (
               <span className="badge badge-rust">{counts.actionNeeded} ACTION NEEDED</span>
             )}
@@ -210,15 +223,15 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
         {/* Empty / Loading States */}
         {!privateLoaded && orders.length === 0 ? (
           <EmptyState
-            eyebrow="DECRYPTING NIP-59 GIFT WRAPS"
-            title="Syncing your encrypted orders…"
-            description="Unwrapping private kind: 1059 order steps from the marketplace relay using your local NIP-44 signer."
+            eyebrow="LOADING ORDERS"
+            title="Loading your encrypted orders…"
+            description="Decrypting your private order history on this device."
           />
         ) : orders.length === 0 ? (
           <EmptyState
-            eyebrow="NO ENCRYPTED ORDERS YET"
-            title="Your settlement ledger is empty"
-            description="Place an encrypted order on any physical item or digital service, or publish listings in your merchant stall to start receiving direct Scruple orders."
+            eyebrow="NO ORDERS YET"
+            title="You have no orders yet"
+            description="Place a private order on any product or fixed-price service, or list your own items to start receiving direct Scruple payments."
             actionLabel="BROWSE MARKETPLACE →"
             onAction={() => onNavigate('/')}
           />
@@ -371,7 +384,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
                       ? `Order ${selectedOrderId} was not found`
                       : 'Select an order to inspect'
                   }
-                  description="Choose an encrypted order from the list on the left to review settlement proofs, fulfillment, and timeline notes."
+                  description="Choose an order from the list on the left to review payment details, delivery status, and private notes."
                 />
               )}
             </div>

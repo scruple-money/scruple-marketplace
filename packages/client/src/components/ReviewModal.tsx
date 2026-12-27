@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DIGITAL_SERVICE_REVIEW_TAGS,
   normalizePubkey,
@@ -102,8 +102,16 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
       });
   }, [orders, viewerPubkey, normMerchant, listingAddress]);
 
+  const wasOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Initialize form state strictly on closed -> open transitions so background updates never wipe review text
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open || wasOpen) return;
+
     setRating(5);
     setKindType('review');
     setSelectedTags([]);
@@ -111,15 +119,17 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
     setContent('');
     setError(null);
     setSubmitting(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, normMerchant, listingAddress, orderId]);
 
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // Reset only when modal opens or target order/merchant changes
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, normMerchant, listingAddress, orderId]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -193,7 +203,7 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
         <div className="modal-head">
           <div>
             <div className="eyebrow" style={{ marginBottom: '0.3rem' }}>
-              SIGNED REPUTATION · KIND 30404
+              VERIFIED REPUTATION
             </div>
             <h2 id="review-modal-title" className="modal-title">
               Write a Marketplace Review
@@ -242,10 +252,7 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
 
           {!viewerPubkey ? (
             <div className="callout" style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>
-              <div>
-                Sign in with your Nostr key to publish a cryptographically signed review (
-                <code className="inline-code">kind: 30404</code>).
-              </div>
+              <div>Sign in to publish a review for this seller.</div>
               <div>
                 <button
                   type="button"
@@ -255,7 +262,7 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
                     openAuthModal();
                   }}
                 >
-                  SIGN IN WITH NOSTR →
+                  SIGN IN →
                 </button>
               </div>
             </div>
@@ -401,11 +408,11 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
                   {trimmedOrderId ? (
                     linkedOrderVerified ? (
                       <span style={{ color: 'var(--olive)', fontWeight: 600 }}>
-                        ✓ Mutual completion receipts detected — this review will display the
+                        ✓ Both buyer and seller confirmed this order — this review will display the
                         VERIFIED PURCHASE badge.
                       </span>
                     ) : (
-                      'Linked order does not yet have both buyer & seller kind: 30403 completion receipts. The badge upgrades automatically once both receipts are published.'
+                      'This order has not yet been confirmed by both buyer and seller. The Verified Purchase badge appears automatically once both parties confirm completion.'
                     )
                   ) : (
                     'Leave blank for a general review, or link a completed order ID for a Verified Purchase badge.'
@@ -434,10 +441,10 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
                   maxLength={4000}
                   placeholder={
                     kindType === 'dispute'
-                      ? 'Describe the issue objectively, including dates, settlement rail, and what resolution you sought…'
+                      ? 'Describe the issue objectively, including dates, payment method, and what resolution you sought…'
                       : defaultListingType === 'physical'
-                        ? 'Share packaging quality, shipping speed, item condition, and settlement experience…'
-                        : 'Share code/delivery quality, adherence to turnaround SLA, and communication…'
+                        ? 'Share packaging quality, shipping speed, item condition, and payment experience…'
+                        : 'Share delivery quality, turnaround time, and communication…'
                   }
                   value={content}
                   onChange={(e) => setContent(e.target.value)}
@@ -455,7 +462,7 @@ export const ReviewModal: React.FC<ReviewModalProps> = ({
 
         <div className="modal-footer">
           <span className="mono-micro muted">
-            PUBLISHED PUBLICLY ON RELAY · NO ORDER AMOUNTS INCLUDED
+            PUBLISHED PUBLICLY · NO ORDER AMOUNTS INCLUDED
           </span>
           <div style={{ display: 'flex', gap: '0.55rem' }}>
             <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>

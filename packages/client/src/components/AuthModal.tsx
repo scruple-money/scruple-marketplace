@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../state/AuthContext';
 
 export interface AuthModalProps {
@@ -34,20 +34,30 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
   const [nsecInput, setNsecInput] = useState('');
   const [recheckHint, setRecheckHint] = useState(false);
 
+  const wasOpenRef = useRef(false);
+  const handleCloseRef = useRef(handleClose);
+  handleCloseRef.current = handleClose;
+
   useEffect(() => {
-    if (!isOpen) return;
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = isOpen;
+    if (!isOpen || wasOpen) return;
+
     setRecheckHint(false);
     setNsecInput('');
     clearError();
     const found = refreshNip07Detection();
     setTab(found ? 'nip07' : 'nip07');
+  }, [isOpen, clearError, refreshNip07Detection]);
 
+  useEffect(() => {
+    if (!isOpen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') handleClose();
+      if (e.key === 'Escape') handleCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isOpen, handleClose, clearError, refreshNip07Detection]);
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -91,7 +101,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
         <div className="modal-head">
           <div>
             <div className="eyebrow" style={{ marginBottom: '0.3rem' }}>
-              NOSTR IDENTITY · NIP-42 &amp; NIP-59
+              ACCOUNT SIGN IN
             </div>
             <h2 id="auth-modal-title" className="modal-title">
               Sign In to Scruple Marketplace
@@ -118,7 +128,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
               clearError();
             }}
           >
-            NIP-07 EXTENSION
+            BROWSER EXTENSION
           </button>
           <button
             type="button"
@@ -130,7 +140,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
               clearError();
             }}
           >
-            BUNKER:// SIGNER
+            REMOTE SIGNER
           </button>
           <button
             type="button"
@@ -142,7 +152,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
               clearError();
             }}
           >
-            LOCAL KEYPAIR
+            QUICK ACCOUNT
           </button>
         </div>
 
@@ -150,14 +160,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
           {tab === 'nip07' && (
             <div>
               <p className="auth-lede">
-                Connect a Nostr browser extension (Sidecar, Alby, nos2x) to sign listings,
-                reviews, and NIP-59 encrypted order negotiations without exposing your private key.
-                Browsing the catalog never requires sign-in.
+                Connect a browser extension (Alby, nos2x, Sidecar, or any Nostr extension) to post
+                listings, leave reviews, and send end-to-end encrypted orders without sharing your
+                secret key. Browsing the catalog never requires sign-in.
               </p>
 
               <div className="panel signer-status-bar">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem' }}>
-                  <span className="mono-label">WINDOW.NOSTR</span>
+                  <span className="mono-label">BROWSER EXTENSION</span>
                   {nip07Detected ? (
                     <span className="badge badge-olive">
                       <span className="status-dot status-dot-olive" /> DETECTED
@@ -181,7 +191,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
               {recheckHint && (
                 <p className="field-hint" style={{ marginBottom: '0.85rem' }} role="status">
                   No extension found yet. Reload the page after installing an extension, or switch
-                  to the <strong>Local Keypair</strong> tab to start immediately.
+                  to the <strong>Quick Account</strong> tab to start immediately.
                 </p>
               )}
 
@@ -192,7 +202,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
                 disabled={connecting}
                 onClick={() => void handleNip07()}
               >
-                {connecting ? 'CONNECTING EXTENSION…' : 'CONNECT NIP-07 EXTENSION →'}
+                {connecting ? 'CONNECTING EXTENSION…' : 'CONNECT BROWSER EXTENSION →'}
               </button>
 
               {!nip07Detected && (
@@ -225,7 +235,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
                       clearError();
                     }}
                   >
-                    LOCAL KEYPAIR →
+                    QUICK ACCOUNT →
                   </button>
                 </div>
               )}
@@ -235,20 +245,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
           {tab === 'bunker' && (
             <form onSubmit={(e) => void handleBunker(e)}>
               <p className="auth-lede">
-                Connect a NIP-46 remote signer (Amber, nsec.app, nsecBunker) using a{' '}
-                <code className="inline-code">bunker://</code> URI or NIP-05 bunker handle.
-                Supports full NIP-44 encrypted orders and DMs.
+                Connect a remote signer app (Nostr Bunker, Amber, or nsec.app) using a{' '}
+                <code className="inline-code">bunker://</code> link or handle. Supports full
+                end-to-end encrypted orders and private messages.
               </p>
 
               <div className="field-group">
                 <label htmlFor="auth-bunker-uri" className="field-label">
-                  BUNKER CONNECTION URI
+                  REMOTE SIGNER LINK
                 </label>
                 <input
                   id="auth-bunker-uri"
                   type="text"
                   className="input input-mono"
-                  placeholder="bunker://<64-hex-pubkey>?relay=wss://...&secret=..."
+                  placeholder="bunker://<key>?relay=wss://...&secret=..."
                   value={bunkerUri}
                   onChange={(e) => setBunkerUri(e.target.value)}
                   disabled={connecting}
@@ -264,7 +274,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
                     onChange={(e) => setRemember(e.target.checked)}
                     disabled={connecting}
                   />
-                  <span>Remember ephemeral client key on this device (cleared on sign-out)</span>
+                  <span>Remember connection on this device (cleared on sign-out)</span>
                 </label>
               </div>
 
@@ -274,7 +284,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
                 style={{ width: '100%' }}
                 disabled={connecting || !bunkerUri.trim()}
               >
-                {connecting ? 'CONNECTING BUNKER…' : 'CONNECT REMOTE SIGNER →'}
+                {connecting ? 'CONNECTING SIGNER…' : 'CONNECT REMOTE SIGNER →'}
               </button>
             </form>
           )}
@@ -282,20 +292,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
           {tab === 'local' && (
             <div>
               <p className="auth-lede">
-                Generate a fresh Nostr keypair right in your browser session — ideal for instant
-                testing or quick checkout without installing an extension. Includes full NIP-44 v2
-                encryption for private orders and messages.
+                Instant temporary browser account — start buying or selling right away without
+                installing an extension, with full end-to-end encryption for orders and messages.
+                Export your key anytime.
               </p>
 
               <div className="auth-local-keybox">
                 <div className="mono-label" style={{ marginBottom: '0.4rem' }}>
-                  SESSION STORAGE ONLY
+                  STORED ONLY IN THIS BROWSER
                 </div>
                 <p className="field-hint" style={{ marginTop: 0, marginBottom: '0.8rem' }}>
-                  Your secret key stays strictly in <code className="inline-code">sessionStorage</code>{' '}
-                  and never touches the marketplace server. Export your{' '}
-                  <code className="inline-code">nsec1…</code> from the account menu if you want to
-                  keep this identity.
+                  Your secret key stays strictly in your browser session and never leaves your
+                  device. Use <strong>Export Account Key</strong> in the account menu if you want
+                  to save this account for later.
                 </p>
                 <button
                   type="button"
@@ -304,22 +313,22 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
                   disabled={connecting}
                   onClick={() => void handleCreateLocal()}
                 >
-                  {connecting ? 'GENERATING KEYPAIR…' : 'GENERATE NEW SESSION KEYPAIR →'}
+                  {connecting ? 'CREATING ACCOUNT…' : 'CREATE QUICK ACCOUNT →'}
                 </button>
               </div>
 
-              <div className="auth-divider">OR IMPORT EXISTING KEY</div>
+              <div className="auth-divider">OR SIGN IN WITH EXISTING KEY</div>
 
               <form onSubmit={(e) => void handleImportLocal(e)}>
                 <div className="field-group">
                   <label htmlFor="auth-nsec-input" className="field-label">
-                    IMPORT NSEC1… OR 64-HEX SECRET KEY
+                    ENTER ACCOUNT SECRET KEY
                   </label>
                   <input
                     id="auth-nsec-input"
                     type="password"
                     className="input input-mono"
-                    placeholder="nsec1... or 64-character hex secret key"
+                    placeholder="nsec1... or 64-character secret key"
                     value={nsecInput}
                     onChange={(e) => setNsecInput(e.target.value)}
                     disabled={connecting}
@@ -333,7 +342,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({ open, onClose }) => {
                   style={{ width: '100%' }}
                   disabled={connecting || !nsecInput.trim()}
                 >
-                  {connecting ? 'IMPORTING KEY…' : 'IMPORT SESSION KEYPAIR →'}
+                  {connecting ? 'SIGNING IN…' : 'SIGN IN WITH KEY →'}
                 </button>
               </form>
             </div>

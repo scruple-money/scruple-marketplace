@@ -77,15 +77,15 @@ function validateStallEvent(event: NostrEvent): MarketplaceEventValidationResult
     return { ok: false, reason: 'invalid: merchant stall (kind 30017) requires a d tag' };
   }
 
+  for (const rail of getAllTagValues(event.tags, 'rail')) {
+    if (!isScrupleRail(rail)) {
+      return { ok: false, reason: 'invalid: Scruple Marketplace accepts eCash (xsl-ecash) only' };
+    }
+  }
+
   const parsed = parseStallEvent(event);
   if (!parsed) {
     return { ok: false, reason: 'invalid: malformed merchant stall (kind 30017)' };
-  }
-
-  for (const rail of getAllTagValues(event.tags, 'rail')) {
-    if (!isScrupleRail(rail)) {
-      return { ok: false, reason: `invalid: unsupported payment rail "${rail}" on kind 30017` };
-    }
   }
   const rawBanner = getTagValue(event.tags, 'banner');
   if (rawBanner && !isValidMediaUrl(rawBanner)) {
@@ -130,6 +130,12 @@ function validateStallEvent(event: NostrEvent): MarketplaceEventValidationResult
 }
 
 function validateListingEvent(event: NostrEvent): MarketplaceEventValidationResult {
+  for (const rail of getAllTagValues(event.tags, 'rail')) {
+    if (!isScrupleRail(rail)) {
+      return { ok: false, reason: 'invalid: Scruple Marketplace accepts eCash (xsl-ecash) only' };
+    }
+  }
+
   const parsed = parseListingEvent(event);
   if (!parsed) {
     return {
@@ -171,12 +177,6 @@ function validateListingEvent(event: NostrEvent): MarketplaceEventValidationResu
     const n = POSITIVE_INT_RE.test(rawStock) ? Number(rawStock) : NaN;
     if (!Number.isSafeInteger(n) || n < 0) {
       return { ok: false, reason: 'invalid: stock must be a non-negative integer on kind 30402' };
-    }
-  }
-
-  for (const rail of getAllTagValues(event.tags, 'rail')) {
-    if (!isScrupleRail(rail)) {
-      return { ok: false, reason: `invalid: unsupported payment rail "${rail}" on kind 30402` };
     }
   }
 

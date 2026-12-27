@@ -16,14 +16,18 @@ describe('Client route parser & path helpers', () => {
   const npub = nip19.npubEncode(pk);
 
   it('parses browse query parameters cleanly', () => {
-    expect(parseRoute('/', '?q=hardware&category=hardware-electronics&rail=xsl-ecash')).toEqual({
+    expect(
+      parseRoute('/', '?q=hardware&category=hardware-electronics&type=physical&tag=Retro'),
+    ).toEqual({
       name: 'browse',
       query: 'hardware',
       category: 'hardware-electronics',
-      type: undefined,
-      rail: 'xsl-ecash',
+      type: 'physical',
+      tag: 'retro',
     });
-    expect(browsePath({ query: 'audit', rail: 'xsl-l1' })).toBe('/?q=audit&rail=xsl-l1');
+    expect(browsePath({ query: 'audit', type: 'service', tag: 'Rust' })).toBe(
+      '/?q=audit&type=service&tag=rust',
+    );
   });
 
   it('normalizes both hex and npub in listing, merchant, and messages routes', () => {

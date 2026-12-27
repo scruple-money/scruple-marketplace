@@ -1,17 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  DUST_FLOOR_GRAINS_NUMBER,
   formatGrains,
   formatGrainsAsXsl,
   getCategoriesByGroup,
   getCategoryBySlug,
-  isBelowL1DustFloor,
   isValidMintUrl,
   parseXslToSafeGrains,
   PHYSICAL_CONDITIONS,
   SCRUPLE_SYMBOL,
   validateListingInput,
-  validateScrupleAddress,
   type ListingSpec,
   type ListingStatus,
   type ListingType,
@@ -19,7 +16,6 @@ import {
   type MarketplaceListingInput,
   type MerchantStall,
   type PhysicalCondition,
-  type ScrupleRail,
   type ShippingZone,
 } from '@scruple-marketplace/shared';
 import { slugify } from '../lib/format';
@@ -90,7 +86,7 @@ Describe build quality, materials, dimensions, and what arrives in the box.
 - Mounting hardware & printed quickstart card
 
 ### Fulfillment
-Dispatched within 2 business days after L1 confirmation or SIP-0002 eCash claim.`,
+Dispatched within 2 business days after eCash payment is confirmed.`,
     priceXsl: '12.5',
     condition: 'new',
     stock: '10',
@@ -251,9 +247,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
 
   const [priceXsl, setPriceXsl] = useState('');
   const [status, setStatus] = useState<ListingStatus>('active');
-  const [acceptedRails, setAcceptedRails] = useState<ScrupleRail[]>(['xsl-l1', 'xsl-ecash']);
   const [showPaymentOverrides, setShowPaymentOverrides] = useState(false);
-  const [xslAddress, setXslAddress] = useState('');
   const [ecashMints, setEcashMints] = useState<string[]>([]);
   const [mintInput, setMintInput] = useState('');
 
@@ -278,8 +272,15 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const wasOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Initialize form fields strictly on closed -> open transitions so parent re-renders never wipe typed input
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open || wasOpen) return;
 
     if (initialListing) {
       setListingType(initialListing.listingType);
@@ -292,12 +293,8 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       setImages([...initialListing.images]);
       setPriceXsl(formatGrainsAsXsl(initialListing.priceGrains));
       setStatus(initialListing.status);
-      setAcceptedRails([...initialListing.acceptedRails]);
-      setXslAddress(initialListing.xslAddress ?? '');
       setEcashMints([...initialListing.ecashMints]);
-      setShowPaymentOverrides(
-        Boolean(initialListing.xslAddress || initialListing.ecashMints.length > 0),
-      );
+      setShowPaymentOverrides(initialListing.ecashMints.length > 0);
       setStock(initialListing.stock !== null ? String(initialListing.stock) : '');
       setCondition(initialListing.condition ?? '');
       setLocation(initialListing.location ?? '');
@@ -333,12 +330,6 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       setImages([]);
       setPriceXsl('');
       setStatus('active');
-      setAcceptedRails(
-        defaultStall?.acceptedRails?.length
-          ? [...defaultStall.acceptedRails]
-          : ['xsl-l1', 'xsl-ecash'],
-      );
-      setXslAddress('');
       setEcashMints([]);
       setShowPaymentOverrides(false);
       setStock('');
@@ -358,22 +349,19 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
     setTagInput('');
     setError(null);
     setSaving(false);
+  }, [open, initialListing, defaultStall]);
 
+  // Escape key dismissal kept separate so changing onClose never resets form state
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, initialListing, defaultStall, onClose]);
+  }, [open]);
 
   const parsedPriceGrains = useMemo(() => parseXslToSafeGrains(priceXsl), [priceXsl]);
-  const belowDust =
-    parsedPriceGrains !== null && parsedPriceGrains > 0 && isBelowL1DustFloor(parsedPriceGrains);
-
-  const trimmedAddr = xslAddress.trim();
-  const addrValidation = trimmedAddr
-    ? validateScrupleAddress(trimmedAddr, config.scrupleNetwork)
-    : null;
 
   if (!open) return null;
 
@@ -430,21 +418,11 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
     setError(null);
   };
 
-  const toggleRail = (rail: ScrupleRail) => {
-    setAcceptedRails((prev) => {
-      if (prev.includes(rail)) {
-        if (prev.length === 1) return prev;
-        return prev.filter((r) => r !== rail);
-      }
-      return [...prev, rail];
-    });
-  };
-
   const handleAddMint = () => {
     const clean = mintInput.trim().replace(/\/+$/, '');
     if (!clean) return;
     if (!isValidMintUrl(clean)) {
-      setError('Enter a valid https:// SIP-0002 eCash mint URL.');
+      setError('Enter a valid https:// eCash mint URL.');
       return;
     }
     setError(null);
@@ -610,7 +588,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       listingType,
       category,
       priceGrains: parsedPriceGrains,
-      acceptedRails,
+      acceptedRails: ['xsl-ecash'],
       status,
       stock: listingType === 'physical' ? parsedStock : null,
       condition: listingType === 'physical' && condition ? condition : null,
@@ -621,7 +599,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       deliverables: listingType !== 'physical' ? finalDeliverables : [],
       requirements: listingType !== 'physical' ? requirements.trim() || null : null,
       specs: compiledSpecs,
-      xslAddress: trimmedAddr || null,
+      xslAddress: null,
       ecashMints,
       tags: finalTags,
       stallId: initialListing?.stallId ?? defaultStall?.stallId ?? 'default',
@@ -658,7 +636,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
         <div className="modal-head">
           <div>
             <div className="eyebrow" style={{ marginBottom: '0.3rem' }}>
-              MARKETPLACE LISTING · KIND 30402
+              MARKETPLACE LISTING
             </div>
             <h2 id="listing-editor-title" className="modal-title">
               {isEditing ? `Edit Listing — ${initialListing!.title}` : 'Publish a New Listing'}
@@ -804,7 +782,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
 
               <div className="field-group">
                 <label htmlFor="listing-slug" className="field-label">
-                  URL SLUG (NIP-01 `d` TAG) *
+                  URL SLUG *
                 </label>
                 <input
                   id="listing-slug"
@@ -901,10 +879,10 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
               )}
             </div>
 
-            {/* 4. Blossom Media Gallery */}
+            {/* 4. Photo Gallery */}
             <div className="field-group">
               <MediaUploader
-                label="LISTING PHOTOS & MEDIA (UP TO 8 IMAGES · FIRST IMAGE IS COVER)"
+                label="LISTING PHOTOS (UP TO 8 PHOTOS · FIRST PHOTO IS COVER)"
                 images={images}
                 onChange={setImages}
                 maxImages={8}
@@ -912,16 +890,16 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
               />
             </div>
 
-            {/* 5. Pricing & Scruple Payment Rails */}
+            {/* 5. Pricing & Scruple eCash Payments */}
             <div
               className="panel"
               style={{ padding: '1rem', background: 'var(--paper)', marginBottom: '1rem' }}
             >
               <div className="eyebrow" style={{ marginBottom: '0.75rem' }}>
-                PRICING &amp; SCRUPLE SETTLEMENT RAILS
+                PRICING &amp; SCRUPLE ECASH PAYMENTS
               </div>
 
-              <div className="form-grid-2">
+              <div className="form-grid-2" style={{ alignItems: 'start' }}>
                 <div className="field-group">
                   <label htmlFor="listing-price-xsl" className="field-label">
                     FIXED PRICE ({SCRUPLE_SYMBOL} XSL) *
@@ -952,39 +930,14 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                 </div>
 
                 <div className="field-group">
-                  <label className="field-label">ACCEPTED RAILS *</label>
-                  <div className="rail-toggle-grid">
-                    <button
-                      type="button"
-                      className={`rail-toggle-btn${acceptedRails.includes('xsl-l1') ? ' selected' : ''}`}
-                      onClick={() => toggleRail('xsl-l1')}
-                    >
-                      <span>L1 XSL</span>
-                      <span className="mono-micro">
-                        {acceptedRails.includes('xsl-l1') ? 'ON ✓' : 'OFF'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={`rail-toggle-btn${acceptedRails.includes('xsl-ecash') ? ' selected' : ''}`}
-                      onClick={() => toggleRail('xsl-ecash')}
-                    >
-                      <span>ECASH</span>
-                      <span className="mono-micro">
-                        {acceptedRails.includes('xsl-ecash') ? 'ON ✓' : 'OFF'}
-                      </span>
-                    </button>
+                  <span className="field-label">PAYMENT METHOD</span>
+                  <div className="callout callout-olive" style={{ margin: 0, fontSize: '0.84rem' }}>
+                    <strong>Scruple eCash</strong> — Buyers send encrypted eCash tokens directly to
+                    you inside your Orders inbox. Scan the QR or copy the token into your wallet to
+                    claim.
                   </div>
                 </div>
               </div>
-
-              {belowDust && (
-                <div className="callout callout-gold" style={{ marginBottom: '0.85rem' }}>
-                  Prices below {formatGrains(DUST_FLOOR_GRAINS_NUMBER)} (0.00005 {SCRUPLE_SYMBOL})
-                  are below the Scruple L1 dust floor. Enable <strong>SIP-0002 eCash</strong> so
-                  buyers can settle sub-dust micro-prices instantly!
-                </div>
-              )}
 
               <button
                 type="button"
@@ -992,46 +945,22 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                 onClick={() => setShowPaymentOverrides((v) => !v)}
               >
                 {showPaymentOverrides
-                  ? 'HIDE PER-LISTING PAYMENT OVERRIDES ▲'
-                  : 'OPTIONAL: OVERRIDE STOREFRONT L1 ADDRESS / ECASH MINTS ▼'}
+                  ? 'HIDE PER-LISTING ECASH MINT OVERRIDES ▲'
+                  : 'OPTIONAL: OVERRIDE ACCEPTED ECASH MINTS ▼'}
               </button>
 
               {showPaymentOverrides && (
                 <div style={{ marginTop: '0.85rem' }}>
-                  <div className="field-group">
-                    <label htmlFor="listing-xsl-addr" className="field-label">
-                      PER-LISTING L1 BECH32M ADDRESS (LEAVE BLANK TO USE STOREFRONT DEFAULT)
-                    </label>
-                    <input
-                      id="listing-xsl-addr"
-                      type="text"
-                      className="input input-mono"
-                      placeholder={defaultStall?.xslAddress || 'xsl1p...'}
-                      value={xslAddress}
-                      onChange={(e) => setXslAddress(e.target.value)}
-                    />
-                    {addrValidation && (
-                      <div
-                        className={addrValidation.ok ? 'field-hint' : 'field-error'}
-                        style={addrValidation.ok ? { color: 'var(--olive)' } : undefined}
-                      >
-                        {addrValidation.ok
-                          ? `✓ Valid ${addrValidation.parsed.format.toUpperCase()} address`
-                          : addrValidation.error}
-                      </div>
-                    )}
-                  </div>
-
                   <div className="field-group" style={{ marginBottom: 0 }}>
                     <label htmlFor="listing-mint-input" className="field-label">
-                      PER-LISTING ECASH MINTS (OPTIONAL OVERRIDE)
+                      PER-LISTING ACCEPTED ECASH MINTS (LEAVE BLANK TO USE STOREFRONT DEFAULT)
                     </label>
                     <div style={{ display: 'flex', gap: '0.45rem' }}>
                       <input
                         id="listing-mint-input"
                         type="url"
                         className="input input-mono"
-                        placeholder="https://mint.scruple.money"
+                        placeholder="https://scruple.grownostr.org"
                         value={mintInput}
                         onChange={(e) => setMintInput(e.target.value)}
                         onKeyDown={(e) => {
@@ -1471,8 +1400,8 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
           <div className="modal-footer">
             <span className="mono-micro muted">
               {requiresApproval
-                ? 'PRE-MODERATION ENABLED · QUEUED FOR ADMIN APPROVAL BEFORE PUBLIC LISTING'
-                : 'SIGNED KIND 30402 EVENT · PUBLISHED DIRECTLY TO MARKETPLACE RELAY'}
+                ? 'PRE-MODERATION ENABLED · QUEUED FOR APPROVAL BEFORE APPEARING PUBLICLY'
+                : 'PUBLISHED DIRECTLY TO SCRUPLE MARKETPLACE'}
             </span>
             <div style={{ display: 'flex', gap: '0.55rem' }}>
               <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
@@ -1484,7 +1413,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                 disabled={saving || uploadingMedia}
               >
                 {uploadingMedia
-                  ? 'UPLOADING MEDIA…'
+                  ? 'UPLOADING PHOTOS…'
                   : saving
                     ? requiresApproval
                       ? 'SUBMITTING FOR APPROVAL…'

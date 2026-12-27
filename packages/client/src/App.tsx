@@ -7,6 +7,7 @@ import { Header } from './components/Header';
 import { OrderCheckoutModal } from './components/OrderCheckoutModal';
 import { ReviewModal } from './components/ReviewModal';
 import { ordersPath, useRoute } from './lib/routes';
+import { usePageSeo } from './lib/seo';
 import { AdminPage } from './pages/AdminPage';
 import { BrowsePage } from './pages/BrowsePage';
 import { ListingDetailPage } from './pages/ListingDetailPage';
@@ -17,6 +18,34 @@ import { OrdersPage, type LeaveReviewParams } from './pages/OrdersPage';
 import { AuthProvider } from './state/AuthContext';
 import { MarketplaceProvider } from './state/MarketplaceContext';
 import { ThemeProvider } from './state/ThemeContext';
+
+const NotFoundPage: React.FC<{
+  path: string;
+  onNavigate: (path: string) => void;
+}> = ({ path, onNavigate }) => {
+  usePageSeo({
+    title: 'Page Not Found — Scruple Marketplace',
+    description: 'The page you requested could not be found on Scruple Marketplace.',
+    canonicalPath: path,
+    robots: 'noindex, nofollow',
+    jsonLd: null,
+  });
+
+  return (
+    <section className="page-section">
+      <div className="container">
+        <EmptyState
+          headingAs="h1"
+          eyebrow="404 · PAGE NOT FOUND"
+          title="Page not found"
+          description={`No marketplace page matches "${path}".`}
+          actionLabel="RETURN TO CATALOG →"
+          onAction={() => onNavigate('/')}
+        />
+      </div>
+    </section>
+  );
+};
 
 const MarketplaceShell: React.FC = () => {
   const { route, pathname, navigate } = useRoute();
@@ -58,19 +87,7 @@ const MarketplaceShell: React.FC = () => {
       case 'admin':
         return <AdminPage onNavigate={navigate} />;
       case 'not_found':
-        return (
-          <section className="page-section">
-            <div className="container">
-              <EmptyState
-                eyebrow="404 · ROUTE NOT FOUND"
-                title="Page not found"
-                description={`No marketplace screen matches "${route.path}".`}
-                actionLabel="RETURN TO CATALOG →"
-                onAction={() => onNavigateHome(navigate)}
-              />
-            </div>
-          </section>
-        );
+        return <NotFoundPage path={route.path} onNavigate={navigate} />;
     }
   };
 
@@ -105,10 +122,6 @@ const MarketplaceShell: React.FC = () => {
     </div>
   );
 };
-
-function onNavigateHome(navigate: (path: string) => void): void {
-  navigate('/');
-}
 
 export const App: React.FC = () => (
   <ThemeProvider>

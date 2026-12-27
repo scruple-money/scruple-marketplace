@@ -149,7 +149,7 @@ const ReviewItemCard: React.FC<{
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
           <StarRating rating={review.rating} size="sm" showNumeric />
           {isVerified && (
-            <span className="badge badge-olive" title="Backed by mutual kind: 30403 completion receipts">
+            <span className="badge badge-olive" title="Confirmed by both buyer and seller">
               VERIFIED PURCHASE ✓
             </span>
           )}
@@ -220,7 +220,7 @@ const ReviewItemCard: React.FC<{
           style={{ marginTop: '0.85rem' }}
         >
           <label htmlFor={`reply-${review.id}`} className="field-label">
-            PUBLIC MERCHANT RESPONSE (KIND 30405)
+            PUBLIC SELLER RESPONSE
           </label>
           <textarea
             id={`reply-${review.id}`}
@@ -430,7 +430,7 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
           </button>
         </div>
         <div className="mono-micro muted" style={{ padding: '0.55rem 0.9rem' }}>
-          MUTUAL KIND 30403 RECEIPTS UNLOCK VERIFICATION
+          CONFIRMED BY BUYER &amp; SELLER TO UNLOCK VERIFICATION
         </div>
       </div>
 
@@ -445,8 +445,8 @@ export const ReviewSection: React.FC<ReviewSectionProps> = ({
           }
           description={
             verifiedOnly
-              ? 'Switch back to All Reviews, or publish mutual completion receipts on a completed order to verify your review.'
-              : 'Reviews are cryptographically signed Nostr events (kind: 30404) tied directly to the reviewer key.'
+              ? 'Switch back to All Reviews, or confirm a completed order to verify your review.'
+              : 'Reviews are cryptographically signed by buyers and tied directly to their account.'
           }
           actionLabel={
             verifiedOnly

@@ -252,7 +252,7 @@ describe('SQLite Database Migrations & NIP-50 FTS5 Search', () => {
           listingType: 'physical',
           category: 'hardware-electronics',
           priceGrains: 350_000_000,
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           specs: [{ label: 'Display', value: 'E-Ink 2.9 inch' }],
           tags: ['post-quantum', 'cold-wallet'],
         }),

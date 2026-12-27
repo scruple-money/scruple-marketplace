@@ -149,7 +149,7 @@ function parseErrorResponse(xhr: XMLHttpRequest): BlossomUploadError {
     }
   }
   if (!message) {
-    message = `Blossom upload failed (HTTP ${xhr.status}).`;
+    message = `Photo upload failed (HTTP ${xhr.status}).`;
   }
   return new BlossomUploadError(xhr.status, reasonHeader || message, message);
 }
@@ -223,7 +223,7 @@ export async function uploadBlob(options: UploadBlobOptions): Promise<BlossomBlo
               new BlossomUploadError(
                 xhr.status,
                 'invalid_descriptor',
-                'Blossom server returned an invalid descriptor.',
+                'Media server returned an invalid response.',
               ),
             );
             return;
@@ -234,7 +234,7 @@ export async function uploadBlob(options: UploadBlobOptions): Promise<BlossomBlo
             new BlossomUploadError(
               xhr.status,
               'invalid_response',
-              'Blossom server returned malformed JSON.',
+              'Media server returned malformed JSON.',
             ),
           );
         }

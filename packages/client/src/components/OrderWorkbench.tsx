@@ -2,23 +2,15 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildScrupleCashReceiveCommand,
   buildScrupleCashSendCommand,
-  buildScrupleUri,
   extractScashToken,
-  formatGrains,
-  formatGrainsAsXsl,
   formatGrainsWithXsl,
   formatPriceXsl,
-  isBelowL1DustFloor,
-  isHex64,
   isValidMediaUrl,
   isValidMintUrl,
-  parseScrupleAddress,
   SCRUPLE_SYMBOL,
   summarizeScashToken,
   truncateNpub,
   validateBearerScashToken,
-  validateScrupleAddress,
-  type ChainTxVerificationResponse,
   type DerivedOrder,
   type ListingType,
   type OrderStatus,
@@ -27,8 +19,6 @@ import {
 import { isSafeHttpLink } from '../lib/content';
 import {
   copyToClipboard,
-  explorerAddressUrl,
-  explorerTxUrl,
   formatExactTimestamp,
   formatRelativeTime,
   truncateMiddle,
@@ -83,6 +73,8 @@ const STAGE_INDEX: Record<OrderStatus, number> = {
   cancelled: -1,
 };
 
+const FALLBACK_DEFAULT_MINT = 'https://scruple.grownostr.org';
+
 function normalizeMintUrl(url: string): string {
   return url.trim().replace(/\/+$/, '').toLowerCase();
 }
@@ -96,7 +88,7 @@ function stepTypeLabel(type: OrderTimelineEntry['payload']['type']): string {
     case 'order_declined':
       return 'ORDER DECLINED';
     case 'payment_sent':
-      return 'PAYMENT SENT';
+      return 'ECASH SENT';
     case 'payment_confirmed':
       return 'PAYMENT CONFIRMED';
     case 'order_fulfilled':
@@ -121,7 +113,6 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     reviews,
     sendOrderStep,
     publishOrderReceipt,
-    verifyChainTx,
     getListingByAddress,
     getStall,
     isOrderVerified,
@@ -153,13 +144,14 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Merchant Accept / Decline state
+  // Candidate accepted eCash mints (order -> listing -> stall -> config -> fallback)
   const candidateMints = useMemo(() => {
     const raw = [
       ...(order.merchantEcashMintUrl ? [order.merchantEcashMintUrl] : []),
       ...(listing?.ecashMints ?? []),
       ...(merchantStall?.ecashMints ?? []),
       ...(config.defaultEcashMints ?? []),
+      FALLBACK_DEFAULT_MINT,
     ];
     const seen = new Set<string>();
     const out: string[] = [];
@@ -171,28 +163,23 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
       }
     }
     return out;
-  }, [order.merchantEcashMintUrl, listing?.ecashMints, merchantStall?.ecashMints, config.defaultEcashMints]);
+  }, [
+    order.merchantEcashMintUrl,
+    listing?.ecashMints,
+    merchantStall?.ecashMints,
+    config.defaultEcashMints,
+  ]);
 
-  const defaultL1Address =
-    order.merchantPaymentAddress ?? listing?.xslAddress ?? merchantStall?.xslAddress ?? '';
-
-  const [acceptAddress, setAcceptAddress] = useState(defaultL1Address);
-  const [acceptMintUrl, setAcceptMintUrl] = useState(candidateMints[0] ?? '');
+  const [acceptMintUrl, setAcceptMintUrl] = useState(candidateMints[0] ?? FALLBACK_DEFAULT_MINT);
   const [acceptEta, setAcceptEta] = useState(listing?.turnaround ?? '');
-  const acceptTouchedRef = useRef({ address: false, mint: false, eta: false });
+  const acceptTouchedRef = useRef({ mint: false, eta: false });
   const [acceptNote, setAcceptNote] = useState('');
   const [declineOpen, setDeclineOpen] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
 
-  // Buyer Payment state
-  const [l1Txid, setL1Txid] = useState('');
+  // Buyer eCash Payment state
   const [ecashTokenInput, setEcashTokenInput] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
-
-  // On-Chain Read-Only Verification state
-  const [verifyingChain, setVerifyingChain] = useState(false);
-  const [chainResult, setChainResult] = useState<ChainTxVerificationResponse | null>(null);
-  const [chainError, setChainError] = useState<string | null>(null);
 
   // Merchant Confirm Payment state
   const [confirmPayNote, setConfirmPayNote] = useState('');
@@ -214,25 +201,18 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   // Private Order Note composer state
   const [noteText, setNoteText] = useState('');
 
-  // Reset form states when switching to a different order
+  // Reset form states only when switching to a different order
   useEffect(() => {
     setActionError(null);
     setBusyAction(null);
-    setAcceptAddress(
-      order.merchantPaymentAddress ?? listing?.xslAddress ?? merchantStall?.xslAddress ?? '',
-    );
-    setAcceptMintUrl(candidateMints[0] ?? '');
+    setAcceptMintUrl(candidateMints[0] ?? FALLBACK_DEFAULT_MINT);
     setAcceptEta(listing?.turnaround ?? '');
-    acceptTouchedRef.current = { address: false, mint: false, eta: false };
+    acceptTouchedRef.current = { mint: false, eta: false };
     setAcceptNote('');
     setDeclineOpen(false);
     setDeclineReason('');
-    setL1Txid('');
     setEcashTokenInput('');
     setPaymentNote('');
-    setChainResult(null);
-    setChainError(null);
-    setVerifyingChain(false);
     setConfirmPayNote('');
     setCarrier('');
     setTrackingNumber('');
@@ -246,13 +226,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.orderId]);
 
-  // Backfill default L1 address / mint URL / turnaround only if user has not edited them yet
-  useEffect(() => {
-    if (!acceptTouchedRef.current.address && !acceptAddress && defaultL1Address) {
-      setAcceptAddress(defaultL1Address);
-    }
-  }, [acceptAddress, defaultL1Address]);
-
+  // Backfill default mint URL / turnaround only if user has not edited them yet
   useEffect(() => {
     if (!acceptTouchedRef.current.mint && !acceptMintUrl && candidateMints.length > 0) {
       setAcceptMintUrl(candidateMints[0]);
@@ -265,25 +239,13 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     }
   }, [acceptEta, listing?.turnaround]);
 
-  // Clear stale chain check if paymentTxid changes
-  useEffect(() => {
-    setChainResult(null);
-    setChainError(null);
-  }, [order.paymentTxid]);
-
   const navClick = (e: React.MouseEvent, path: string) => {
     if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
     e.preventDefault();
     onNavigate(path);
   };
 
-  // Real-time validation for Merchant Accept L1 address
-  const acceptAddressCheck = useMemo(() => {
-    if (!acceptAddress.trim()) return null;
-    return validateScrupleAddress(acceptAddress.trim(), config.scrupleNetwork);
-  }, [acceptAddress, config.scrupleNetwork]);
-
-  // Real-time SIP-0002 eCash inspection for buyer paste box (100% client-side, zero server transmission)
+  // Real-time local eCash token inspection for buyer paste box (100% client-side, zero server transmission)
   const ecashInspection = useMemo(() => {
     const raw = ecashTokenInput.trim();
     if (!raw) return null;
@@ -291,7 +253,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     if (!extracted) {
       return {
         valid: false as const,
-        error: 'No SIP-0002 scashA… bearer token found in pasted text.',
+        error: 'No scashA… eCash token found in pasted text.',
       };
     }
     const bearerCheck = validateBearerScashToken(extracted);
@@ -305,7 +267,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     if (!summary) {
       return {
         valid: false as const,
-        error: 'Unable to summarize decoded SIP-0002 token.',
+        error: 'Unable to read this eCash token.',
       };
     }
     const acceptedSet = new Set(candidateMints.map(normalizeMintUrl));
@@ -335,39 +297,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     return acceptedSet.has(normalizeMintUrl(paidEcashSummary.gatewayUrl));
   }, [paidEcashSummary, candidateMints]);
 
-  // Automatic Output Match check for read-only on-chain L1 verification
-  const expectedL1Address =
-    order.merchantPaymentAddress ?? listing?.xslAddress ?? merchantStall?.xslAddress ?? null;
-
-  const chainOutputMatch = useMemo(() => {
-    if (!chainResult || !chainResult.found || !expectedL1Address) return null;
-    const parsedExpected = parseScrupleAddress(expectedL1Address);
-    if (!parsedExpected.ok) return null;
-    const expectedHash = parsedExpected.addrHash.toLowerCase();
-    const expectedBech32 = parsedExpected.address.toLowerCase();
-
-    let matchedGrains = 0;
-    let matchedOutputs = 0;
-    for (const out of chainResult.outputs) {
-      const hashMatches = out.addrHash && out.addrHash.toLowerCase() === expectedHash;
-      const addrMatches =
-        out.address && out.address.trim().toLowerCase() === expectedBech32;
-      if (hashMatches || addrMatches) {
-        matchedGrains += out.amountGrains;
-        matchedOutputs += 1;
-      }
-    }
-
-    return {
-      expectedAddress: expectedL1Address,
-      matchedGrains,
-      matchedOutputs,
-      meetsTotal: matchedGrains >= order.totalGrains,
-      shortfallGrains: Math.max(0, order.totalGrains - matchedGrains),
-    };
-  }, [chainResult, expectedL1Address, order.totalGrains]);
-
-  // Verified order proof (`kind: 30403`) & existing review check
+  // Verified order proof & existing review check
   const myReceiptPublished = hasPublishedReceipt(order.orderId, pubkey ?? undefined);
   const peerReceiptPublished = order.counterpartyPubkey
     ? hasPublishedReceipt(order.orderId, order.counterpartyPubkey)
@@ -411,35 +341,20 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   const handleAcceptOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionError(null);
-    if (order.rail === 'xsl-l1') {
-      const check = validateScrupleAddress(acceptAddress.trim(), config.scrupleNetwork);
-      if (!check.ok) {
-        setActionError(`Valid ${config.scrupleNetwork} Scruple L1 receive address required: ${check.error}`);
-        return;
-      }
-      await runOrderStep('accept', {
-        type: 'order_accepted',
-        orderId: order.orderId,
-        rail: 'xsl-l1',
-        paymentAddress: check.parsed.address,
-        ...(acceptEta.trim() ? { estimatedFulfillment: acceptEta.trim() } : {}),
-        ...(acceptNote.trim() ? { merchantNote: acceptNote.trim() } : {}),
-      });
-    } else {
-      const mint = acceptMintUrl.trim().replace(/\/+$/, '');
-      if (!isValidMintUrl(mint)) {
-        setActionError('Please enter a valid https:// SIP-0002 eCash mint federation URL.');
-        return;
-      }
-      await runOrderStep('accept', {
-        type: 'order_accepted',
-        orderId: order.orderId,
-        rail: 'xsl-ecash',
-        ecashMintUrl: mint,
-        ...(acceptEta.trim() ? { estimatedFulfillment: acceptEta.trim() } : {}),
-        ...(acceptNote.trim() ? { merchantNote: acceptNote.trim() } : {}),
-      });
+    const mint = acceptMintUrl.trim().replace(/\/+$/, '');
+    if (!isValidMintUrl(mint)) {
+      setActionError('Please enter a valid https:// eCash mint URL.');
+      return;
     }
+    await runOrderStep('accept', {
+      type: 'order_accepted',
+      orderId: order.orderId,
+      rail: 'xsl-ecash',
+      ecashMintUrl: mint,
+      ecashMints: [mint],
+      ...(acceptEta.trim() ? { estimatedFulfillment: acceptEta.trim() } : {}),
+      ...(acceptNote.trim() ? { merchantNote: acceptNote.trim() } : {}),
+    });
   };
 
   const handleDeclineOrder = async (e: React.FormEvent) => {
@@ -451,34 +366,10 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     });
   };
 
-  const handleSendL1Payment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanTxid = l1Txid.trim().toLowerCase();
-    if (!isHex64(cleanTxid)) {
-      setActionError('Transaction ID must be a 64-character hexadecimal string.');
-      return;
-    }
-    await runOrderStep(
-      'send_payment',
-      {
-        type: 'payment_sent',
-        orderId: order.orderId,
-        rail: 'xsl-l1',
-        amountGrains: order.totalGrains,
-        txid: cleanTxid,
-        ...(paymentNote.trim() ? { note: paymentNote.trim() } : {}),
-      },
-      () => {
-        setL1Txid('');
-        setPaymentNote('');
-      },
-    );
-  };
-
   const handleSendEcashPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ecashInspection || !ecashInspection.valid) {
-      setActionError(ecashInspection?.error ?? 'Paste a valid SIP-0002 scashA… bearer token.');
+      setActionError(ecashInspection?.error ?? 'Paste a valid scashA… eCash token.');
       return;
     }
     await runOrderStep(
@@ -498,31 +389,11 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     );
   };
 
-  const handleVerifyOnChain = async () => {
-    if (!order.paymentTxid) return;
-    setVerifyingChain(true);
-    setChainError(null);
-    try {
-      const res = await verifyChainTx(order.paymentTxid);
-      setChainResult(res);
-    } catch (err) {
-      setChainError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to query Scruple chain explorer right now.',
-      );
-    } finally {
-      setVerifyingChain(false);
-    }
-  };
-
   const handleConfirmPayment = async () => {
     await runOrderStep('confirm_payment', {
       type: 'payment_confirmed',
       orderId: order.orderId,
-      rail: order.rail,
-      ...(order.paymentTxid ? { txid: order.paymentTxid } : {}),
-      ...(chainResult?.found ? { confirmations: chainResult.confirmations } : {}),
+      rail: 'xsl-ecash',
       ...(confirmPayNote.trim() ? { note: confirmPayNote.trim() } : {}),
     });
   };
@@ -592,7 +463,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
       });
     } catch (err) {
       setActionError(
-        err instanceof Error ? err.message : 'Failed to publish completion receipt.',
+        err instanceof Error ? err.message : 'Failed to confirm completed order.',
       );
     } finally {
       setBusyAction(null);
@@ -639,8 +510,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   }, [order.paymentEcashToken, config.scrupleNetwork]);
 
   const showPaymentSection = Boolean(
-    order.paymentTxid ||
-      order.paymentEcashToken ||
+    order.paymentEcashToken ||
       order.status === 'payment_sent' ||
       order.status === 'payment_confirmed' ||
       order.status === 'fulfilled' ||
@@ -649,7 +519,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
 
   return (
     <article className="order-workbench" aria-label={`Order ${order.orderId}`}>
-      {/* Workbench Header */}
+      {/* Header */}
       <div
         style={{
           padding: '1.15rem 1.25rem',
@@ -748,7 +618,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     size={26}
                   />
                   <span>
-                    {order.viewerRole === 'buyer' ? 'Merchant: ' : 'Buyer: '}
+                    {order.viewerRole === 'buyer' ? 'Seller: ' : 'Buyer: '}
                     {counterpartyName}
                   </span>
                 </a>
@@ -797,11 +667,11 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
         {order.status === 'declined' && (
           <div className="callout" role="status">
             <div className="mono-label" style={{ color: 'var(--rust)', marginBottom: '0.25rem' }}>
-              ORDER DECLINED BY MERCHANT
+              ORDER DECLINED BY SELLER
             </div>
             {order.declineReason
               ? order.declineReason
-              : 'The merchant declined this order request. No funds were held or transferred.'}
+              : 'The seller declined this order request. No funds were held or transferred.'}
           </div>
         )}
 
@@ -810,12 +680,12 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
               ORDER CANCELLED
               {order.cancelledBy
-                ? ` BY ${order.cancelledBy === order.buyerPubkey ? 'BUYER' : 'MERCHANT'}`
+                ? ` BY ${order.cancelledBy === order.buyerPubkey ? 'BUYER' : 'SELLER'}`
                 : ''}
             </div>
             {order.cancelReason
               ? order.cancelReason
-              : 'This order was cancelled prior to settlement.'}
+              : 'This order was cancelled prior to payment.'}
           </div>
         )}
 
@@ -825,7 +695,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
           </div>
         )}
 
-        {/* Order Ledger Summary + Decrypted Shipping / Brief */}
+        {/* Order Details + Encrypted Shipping / Brief */}
         <div className="order-workbench-grid">
           <div className="panel" style={{ padding: '1rem 1.1rem' }}>
             <div
@@ -838,8 +708,8 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 flexWrap: 'wrap',
               }}
             >
-              <span className="mono-label">ORDER LEDGER SUMMARY</span>
-              <RailBadges rails={[order.rail]} selectedRail={order.rail} />
+              <span className="mono-label">ORDER DETAILS</span>
+              <RailBadges rails={['xsl-ecash']} selectedRail="xsl-ecash" />
             </div>
             <dl className="ledger-dl">
               <div className="ledger-row">
@@ -881,7 +751,10 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             </dl>
           </div>
 
-          <div className="panel" style={{ padding: '1rem 1.1rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+          <div
+            className="panel"
+            style={{ padding: '1rem 1.1rem', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}
+          >
             <div
               style={{
                 display: 'flex',
@@ -891,11 +764,9 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
               }}
             >
               <span className="mono-label">
-                {order.listingType === 'physical'
-                  ? 'DECRYPTED SHIPPING ADDRESS'
-                  : 'DECRYPTED PROJECT BRIEF'}
+                {order.listingType === 'physical' ? 'SHIPPING ADDRESS' : 'PROJECT BRIEF'}
               </span>
-              <span className="badge badge-olive">NIP-59 E2EE</span>
+              <span className="badge badge-olive">END-TO-END ENCRYPTED</span>
             </div>
 
             {order.listingType === 'physical' ? (
@@ -933,7 +804,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 </div>
               ) : (
                 <p className="muted" style={{ fontSize: '0.88rem' }}>
-                  No shipping address was included on order creation. Share details via Encrypted
+                  No shipping address was included on order creation. Share details via Private
                   Order Notes below.
                 </p>
               )
@@ -941,7 +812,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
               <ContentRenderer content={order.projectBrief} onNavigate={onNavigate} />
             ) : (
               <p className="muted" style={{ fontSize: '0.88rem' }}>
-                No project brief was provided at checkout. Clarify scope details in the Encrypted
+                No project brief was provided at checkout. Clarify scope details in the Private
                 Order Notes below.
               </p>
             )}
@@ -965,88 +836,71 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
         </div>
 
         {/* ============================================================
-            a. MERCHANT REVIEW (status === 'requested', merchant)
+            a. SELLER REVIEW (status === 'requested', merchant)
            ============================================================ */}
         {order.status === 'requested' && order.viewerRole === 'merchant' && (
-          <section className="order-payment-card" aria-label="Merchant order review">
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem' }}>
+          <section className="order-payment-card" aria-label="Seller order review">
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+              }}
+            >
               <span className="mono-label" style={{ color: 'var(--rust)' }}>
                 ACTION REQUIRED · REVIEW &amp; ACCEPT ORDER
               </span>
-              <RailBadges rails={[order.rail]} selectedRail={order.rail} />
+              <RailBadges rails={['xsl-ecash']} selectedRail="xsl-ecash" />
             </div>
 
+            <p style={{ fontSize: '0.88rem', color: 'var(--ink-2)' }}>
+              Confirm the eCash mint you accept below. Once accepted, the buyer will send an
+              encrypted Scruple eCash token right here so you can scan its QR code or copy it into
+              your wallet.
+            </p>
+
             <form onSubmit={(e) => void handleAcceptOrder(e)}>
-              {order.rail === 'xsl-l1' ? (
-                <div className="field-group">
-                  <label htmlFor={`accept-l1-${order.orderId}`} className="field-label">
-                    YOUR SCRUPLE L1 RECEIVE ADDRESS ({config.scrupleNetwork.toUpperCase()} BECH32M) *
-                  </label>
-                  <input
-                    id={`accept-l1-${order.orderId}`}
-                    type="text"
-                    className="input input-mono"
-                    placeholder="xsl1..."
-                    value={acceptAddress}
-                    onChange={(e) => {
-                      acceptTouchedRef.current.address = true;
-                      setAcceptAddress(e.target.value);
-                    }}
-                    disabled={busyAction !== null}
-                    required
-                  />
-                  {acceptAddressCheck && (
-                    <div
-                      className={acceptAddressCheck.ok ? 'mono-micro' : 'field-error'}
-                      style={{
-                        marginTop: '0.35rem',
-                        color: acceptAddressCheck.ok ? 'var(--olive)' : 'var(--rust)',
-                      }}
-                    >
-                      {acceptAddressCheck.ok
-                        ? `✓ VALID ${acceptAddressCheck.parsed.format.toUpperCase()} ADDRESS (${(acceptAddressCheck.parsed.network ?? config.scrupleNetwork).toUpperCase()})`
-                        : acceptAddressCheck.error}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="field-group">
-                  <label htmlFor={`accept-mint-${order.orderId}`} className="field-label">
-                    ACCEPTED SIP-0002 ECASH MINT FEDERATION URL *
-                  </label>
-                  <input
-                    id={`accept-mint-${order.orderId}`}
-                    type="url"
-                    className="input input-mono"
-                    placeholder="https://scruple.grownostr.org"
-                    value={acceptMintUrl}
-                    onChange={(e) => {
-                      acceptTouchedRef.current.mint = true;
-                      setAcceptMintUrl(e.target.value);
-                    }}
-                    disabled={busyAction !== null}
-                    required
-                  />
-                  {candidateMints.length > 0 && (
-                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.45rem' }}>
-                      {candidateMints.map((mint) => (
-                        <button
-                          key={mint}
-                          type="button"
-                          className={`filter-pill ${normalizeMintUrl(acceptMintUrl) === normalizeMintUrl(mint) ? 'active' : ''}`}
-                          onClick={() => setAcceptMintUrl(mint)}
-                          disabled={busyAction !== null}
-                        >
-                          {mint}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  {acceptMintUrl.trim() && !isValidMintUrl(acceptMintUrl.trim()) && (
-                    <div className="field-error">Enter a valid https:// mint gateway URL.</div>
-                  )}
-                </div>
-              )}
+              <div className="field-group">
+                <label htmlFor={`accept-mint-${order.orderId}`} className="field-label">
+                  ACCEPTED ECASH MINT URL *
+                </label>
+                <input
+                  id={`accept-mint-${order.orderId}`}
+                  type="url"
+                  className="input input-mono"
+                  placeholder="https://scruple.grownostr.org"
+                  value={acceptMintUrl}
+                  onChange={(e) => {
+                    acceptTouchedRef.current.mint = true;
+                    setAcceptMintUrl(e.target.value);
+                  }}
+                  disabled={busyAction !== null}
+                  required
+                />
+                {candidateMints.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.45rem' }}>
+                    {candidateMints.map((mint) => (
+                      <button
+                        key={mint}
+                        type="button"
+                        className={`filter-pill ${normalizeMintUrl(acceptMintUrl) === normalizeMintUrl(mint) ? 'active' : ''}`}
+                        onClick={() => {
+                          acceptTouchedRef.current.mint = true;
+                          setAcceptMintUrl(mint);
+                        }}
+                        disabled={busyAction !== null}
+                      >
+                        {mint}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {acceptMintUrl.trim() && !isValidMintUrl(acceptMintUrl.trim()) && (
+                  <div className="field-error">Enter a valid https:// eCash mint URL.</div>
+                )}
+              </div>
 
               <div className="form-grid-2">
                 <div className="field-group">
@@ -1072,7 +926,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 </div>
                 <div className="field-group">
                   <label htmlFor={`accept-note-${order.orderId}`} className="field-label">
-                    MERCHANT NOTE (OPTIONAL)
+                    SELLER NOTE (OPTIONAL)
                   </label>
                   <input
                     id={`accept-note-${order.orderId}`}
@@ -1094,7 +948,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 >
                   {busyAction === 'accept'
                     ? 'ACCEPTING ORDER…'
-                    : 'ACCEPT ORDER & SEND PAYMENT DETAILS →'}
+                    : 'ACCEPT ORDER & REQUEST ECASH →'}
                 </button>
                 <button
                   type="button"
@@ -1149,380 +1003,220 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
         {order.status === 'requested' && order.viewerRole === 'buyer' && (
           <div className="callout callout-gold" role="status">
             <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
-              AWAITING MERCHANT ACCEPTANCE
+              AWAITING SELLER ACCEPTANCE
             </div>
-            Your encrypted order request has been delivered via NIP-59 gift wrap. Once the merchant
-            accepts and provides their payment destination, direct settlement instructions will
-            appear here.
+            Your encrypted order request has been sent privately to the seller. Once they accept,
+            direct Scruple eCash payment instructions will appear here.
           </div>
         )}
 
         {/* ============================================================
-            b. BUYER PAYMENT (status === 'accepted', buyer)
+            b. BUYER ECASH PAYMENT (status === 'accepted', buyer)
            ============================================================ */}
         {order.status === 'accepted' && order.viewerRole === 'buyer' && (
-          order.rail === 'xsl-l1' ? (
-            <section className="receipt" aria-label="Layer 1 Scruple payment instructions">
-              <span className="stamp">NON-CUSTODIAL L1</span>
-              <div className="receipt-header">
-                ACTION REQUIRED · PAY DIRECTLY ON SCRUPLE LAYER 1
+          <section className="receipt" aria-label="Scruple eCash payment instructions">
+            <span className="stamp stamp-gold">SCRUPLE ECASH</span>
+            <div className="receipt-header">ACTION REQUIRED · SEND SCRUPLE ECASH</div>
+
+            <dl className="ledger-dl" style={{ marginBottom: '0.95rem' }}>
+              <div className="ledger-row">
+                <dt>EXACT REQUIRED TOTAL</dt>
+                <dd>
+                  <ScrupleAmount grains={order.totalGrains} size="md" showGrains />
+                </dd>
+              </div>
+              <div className="ledger-row">
+                <dt>ACCEPTED ECASH MINT</dt>
+                <dd>
+                  <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.2rem' }}>
+                    {candidateMints.map((m) => (
+                      <code key={m} className="inline-code">
+                        {m}
+                      </code>
+                    ))}
+                  </span>
+                </dd>
+              </div>
+            </dl>
+
+            {buyerEcashSendCmd && (
+              <div style={{ marginBottom: '1rem' }}>
+                <div className="mono-micro muted" style={{ marginBottom: '0.35rem' }}>
+                  CREATE ECASH TOKEN WITH SCRUPLE-CASH CLI
+                </div>
+                <div className="code-block">
+                  <div className="code-block-chrome">
+                    <div className="code-chrome-left">
+                      <span className="code-dots" aria-hidden="true">
+                        <span />
+                        <span />
+                        <span />
+                      </span>
+                      <span className="code-lang">scruple-cash send</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="code-copy-btn"
+                      onClick={() => void flashCopy('sendCmd', buyerEcashSendCmd)}
+                    >
+                      {copiedKey === 'sendCmd' ? 'COPIED ✓' : 'COPY CMD'}
+                    </button>
+                  </div>
+                  <pre>
+                    <code>{buyerEcashSendCmd}</code>
+                  </pre>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={(e) => void handleSendEcashPayment(e)}>
+              <div className="field-group">
+                <label htmlFor={`ecash-paste-${order.orderId}`} className="field-label">
+                  PASTE ECASH TOKEN (scashA…) *
+                </label>
+                <textarea
+                  id={`ecash-paste-${order.orderId}`}
+                  className="textarea input-mono"
+                  style={{ minHeight: 92 }}
+                  placeholder="scashA…"
+                  value={ecashTokenInput}
+                  onChange={(e) => setEcashTokenInput(e.target.value)}
+                  disabled={busyAction !== null}
+                  required
+                />
+                <div className="field-hint">
+                  Verified locally in your browser before sending. Delivered end-to-end encrypted
+                  directly to the seller.
+                </div>
               </div>
 
-              {expectedL1Address ? (
-                <div className="order-workbench-grid" style={{ alignItems: 'start', marginBottom: '1rem' }}>
-                  <QrCodeBox
-                    value={buildScrupleUri(expectedL1Address, order.totalGrains, order.orderId)}
-                    size={196}
-                    label="SCAN WITH SCRUPLE WALLET"
-                    copyText={buildScrupleUri(expectedL1Address, order.totalGrains, order.orderId)}
-                    copyLabel="COPY URI"
-                    caption="BIP-21 Scruple L1 Payment URI"
-                  />
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
-                    <div>
-                      <div className="mono-micro muted" style={{ marginBottom: '0.3rem' }}>
-                        MERCHANT BECH32M RECEIVE ADDRESS
+              {/* Real-Time Client-Side eCash Token Check */}
+              {ecashInspection && (
+                <div className="ecash-token-card" style={{ marginBottom: '1rem' }}>
+                  {!ecashInspection.valid ? (
+                    <div className="callout" role="alert" style={{ margin: 0 }}>
+                      <div className="mono-micro" style={{ color: 'var(--rust)', marginBottom: '0.2rem' }}>
+                        INVALID ECASH TOKEN
                       </div>
-                      <div className="qr-uri-bar">
-                        <code className="qr-uri-code" title={expectedL1Address}>
-                          {expectedL1Address}
-                        </code>
-                        <button
-                          type="button"
-                          className="qr-copy-btn"
-                          onClick={() => void flashCopy('payAddr', expectedL1Address)}
-                        >
-                          {copiedKey === 'payAddr' ? 'COPIED ✓' : 'COPY'}
-                        </button>
-                      </div>
-                      <div style={{ marginTop: '0.3rem' }}>
-                        <a
-                          href={explorerAddressUrl(
-                            expectedL1Address,
-                            config.explorerUrl,
-                            config.scrupleNetwork,
-                          )}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="mono-micro"
-                          style={{ color: 'var(--rust-deep)' }}
-                        >
-                          VIEW ADDRESS ON EXPLORER ↗
-                        </a>
-                      </div>
+                      {ecashInspection.error}
                     </div>
-
-                    <div>
-                      <div className="mono-micro muted" style={{ marginBottom: '0.3rem' }}>
-                        EXACT AMOUNT TO SEND
-                      </div>
+                  ) : (
+                    <>
                       <div
-                        className="panel"
                         style={{
-                          padding: '0.7rem 0.85rem',
                           display: 'flex',
                           alignItems: 'center',
                           justifyContent: 'space-between',
-                          gap: '0.75rem',
+                          gap: '0.5rem',
                           flexWrap: 'wrap',
                         }}
                       >
-                        <ScrupleAmount grains={order.totalGrains} size="lg" showGrains />
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-subtle"
-                          onClick={() =>
-                            void flashCopy('payAmount', formatGrainsAsXsl(order.totalGrains))
-                          }
-                        >
-                          {copiedKey === 'payAmount' ? 'COPIED ✓' : 'COPY XSL'}
-                        </button>
+                        <span className="mono-label">ECASH TOKEN CHECK</span>
+                        <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
+                          <span className="badge badge-olive">VALID ECASH TOKEN ✓</span>
+                          <span className="badge badge-olive">READY TO SEND ✓</span>
+                        </div>
                       </div>
-                    </div>
 
-                    {isBelowL1DustFloor(order.totalGrains) && (
-                      <div className="callout callout-gold" style={{ fontSize: '0.86rem' }}>
-                        Note: Total ({formatGrains(order.totalGrains)}) is below Scruple L1&apos;s
-                        5,000-grain dust floor.
-                      </div>
-                    )}
+                      <dl className="ledger-dl">
+                        <div className="ledger-row">
+                          <dt>TOKEN AMOUNT</dt>
+                          <dd>
+                            <strong>{formatGrainsWithXsl(ecashInspection.summary.totalAmountGrains)}</strong>{' '}
+                            <span className="muted">
+                              (required: {formatGrainsWithXsl(order.totalGrains)})
+                            </span>
+                          </dd>
+                        </div>
+                        <div className="ledger-row">
+                          <dt>NOTES</dt>
+                          <dd>
+                            {ecashInspection.summary.noteCount}{' '}
+                            {ecashInspection.summary.noteCount === 1 ? 'note' : 'notes'}
+                          </dd>
+                        </div>
+                        <div className="ledger-row">
+                          <dt>MINT URL</dt>
+                          <dd>
+                            <code className="inline-code">
+                              {ecashInspection.summary.gatewayUrl || '(none)'}
+                            </code>
+                          </dd>
+                        </div>
+                        <div className="ledger-row">
+                          <dt>MINT ID</dt>
+                          <dd title={ecashInspection.summary.fedId}>
+                            {truncateMiddle(ecashInspection.summary.fedId, 16, 12)}
+                          </dd>
+                        </div>
+                        {ecashInspection.summary.memo && (
+                          <div className="ledger-row">
+                            <dt>TOKEN MEMO</dt>
+                            <dd>{ecashInspection.summary.memo}</dd>
+                          </div>
+                        )}
+                      </dl>
 
-                    <div className="callout callout-olive" style={{ fontSize: '0.88rem' }}>
-                      Send directly from your Scruple wallet to the merchant&apos;s address above —
-                      no intermediary ever holds funds. Then paste your 64-character transaction ID
-                      below.
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="callout callout-gold" style={{ marginBottom: '1rem' }}>
-                  The merchant did not attach a Scruple L1 address. Request one via the Encrypted
-                  Order Notes below before sending funds.
-                </div>
-              )}
+                      {ecashInspection.amountShortfall > 0 && (
+                        <div className="callout" role="alert">
+                          <strong>AMOUNT SHORTFALL:</strong> Token is short by{' '}
+                          {formatGrainsWithXsl(ecashInspection.amountShortfall)} compared to the
+                          order total.
+                        </div>
+                      )}
 
-              <form onSubmit={(e) => void handleSendL1Payment(e)}>
-                <div className="field-group">
-                  <label htmlFor={`txid-input-${order.orderId}`} className="field-label">
-                    SCRUPLE L1 TRANSACTION ID (64-CHAR HEX) *
-                  </label>
-                  <input
-                    id={`txid-input-${order.orderId}`}
-                    type="text"
-                    className="input input-mono"
-                    placeholder="64-character hex txid from your Scruple wallet"
-                    value={l1Txid}
-                    onChange={(e) => setL1Txid(e.target.value)}
-                    disabled={busyAction !== null}
-                    required
-                  />
-                  {l1Txid.trim().length > 0 && !isHex64(l1Txid.trim()) && (
-                    <div className="field-error">
-                      Expected exactly 64 hexadecimal characters ({l1Txid.trim().length}/64).
-                    </div>
+                      {!ecashInspection.mintAccepted && (
+                        <div className="callout callout-gold" role="alert">
+                          <strong>UNRECOGNIZED MINT:</strong> Mint URL{' '}
+                          <code className="inline-code">{ecashInspection.summary.gatewayUrl}</code>{' '}
+                          is not in the seller&apos;s accepted mint list. Confirm with the seller
+                          before sending.
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
-
-                <div className="field-group">
-                  <label htmlFor={`pay-note-${order.orderId}`} className="field-label">
-                    PAYMENT NOTE (OPTIONAL)
-                  </label>
-                  <input
-                    id={`pay-note-${order.orderId}`}
-                    type="text"
-                    className="input"
-                    placeholder="Optional note to merchant"
-                    value={paymentNote}
-                    onChange={(e) => setPaymentNote(e.target.value)}
-                    disabled={busyAction !== null}
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn"
-                  disabled={busyAction !== null || !isHex64(l1Txid.trim())}
-                >
-                  {busyAction === 'send_payment'
-                    ? 'SENDING ENCRYPTED TXID…'
-                    : 'SUBMIT L1 PAYMENT PROOF →'}
-                </button>
-              </form>
-            </section>
-          ) : (
-            /* SIP-0002 eCash Buyer Payment Card */
-            <section className="receipt" aria-label="SIP-0002 eCash payment instructions">
-              <span className="stamp stamp-gold">SIP-0002 ECASH</span>
-              <div className="receipt-header">
-                ACTION REQUIRED · SEND POST-QUANTUM BEARER ECASH
-              </div>
-
-              <dl className="ledger-dl" style={{ marginBottom: '0.95rem' }}>
-                <div className="ledger-row">
-                  <dt>EXACT REQUIRED TOTAL</dt>
-                  <dd>
-                    <ScrupleAmount grains={order.totalGrains} size="md" showGrains />
-                  </dd>
-                </div>
-                <div className="ledger-row">
-                  <dt>ACCEPTED MINT FEDERATION</dt>
-                  <dd>
-                    {candidateMints.length > 0 ? (
-                      <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.2rem' }}>
-                        {candidateMints.map((m) => (
-                          <code key={m} className="inline-code">
-                            {m}
-                          </code>
-                        ))}
-                      </span>
-                    ) : (
-                      'Coordinate mint URL with merchant'
-                    )}
-                  </dd>
-                </div>
-              </dl>
-
-              {buyerEcashSendCmd && (
-                <div style={{ marginBottom: '1rem' }}>
-                  <div className="mono-micro muted" style={{ marginBottom: '0.35rem' }}>
-                    EXPORT EXACT BEARER NOTE WITH SCRUPLE-CASH CLI
-                  </div>
-                  <div className="code-block">
-                    <div className="code-block-chrome">
-                      <div className="code-chrome-left">
-                        <span className="code-dots" aria-hidden="true">
-                          <span />
-                          <span />
-                          <span />
-                        </span>
-                        <span className="code-lang">scruple-cash send</span>
-                      </div>
-                      <button
-                        type="button"
-                        className="code-copy-btn"
-                        onClick={() => void flashCopy('sendCmd', buyerEcashSendCmd)}
-                      >
-                        {copiedKey === 'sendCmd' ? 'COPIED ✓' : 'COPY CMD'}
-                      </button>
-                    </div>
-                    <pre>
-                      <code>{buyerEcashSendCmd}</code>
-                    </pre>
-                  </div>
-                </div>
               )}
 
-              <form onSubmit={(e) => void handleSendEcashPayment(e)}>
-                <div className="field-group">
-                  <label htmlFor={`ecash-paste-${order.orderId}`} className="field-label">
-                    PASTE SIP-0002 BEARER TOKEN (scashA…) *
-                  </label>
-                  <textarea
-                    id={`ecash-paste-${order.orderId}`}
-                    className="textarea input-mono"
-                    style={{ minHeight: 92 }}
-                    placeholder="scashA…"
-                    value={ecashTokenInput}
-                    onChange={(e) => setEcashTokenInput(e.target.value)}
-                    disabled={busyAction !== null}
-                    required
-                  />
-                  <div className="field-hint">
-                    Inspected 100% locally in your browser (zero server transmission). Transmitted
-                    strictly inside a NIP-59 gift wrap directly to the merchant.
-                  </div>
-                </div>
+              <div className="field-group">
+                <label htmlFor={`ecash-note-${order.orderId}`} className="field-label">
+                  PAYMENT NOTE (OPTIONAL)
+                </label>
+                <input
+                  id={`ecash-note-${order.orderId}`}
+                  type="text"
+                  className="input"
+                  placeholder="Optional note to seller"
+                  value={paymentNote}
+                  onChange={(e) => setPaymentNote(e.target.value)}
+                  disabled={busyAction !== null}
+                />
+              </div>
 
-                {/* Real-Time Client-Side SIP-0002 Token Inspector */}
-                {ecashInspection && (
-                  <div className="ecash-token-card" style={{ marginBottom: '1rem' }}>
-                    {!ecashInspection.valid ? (
-                      <div className="callout" role="alert" style={{ margin: 0 }}>
-                        <div className="mono-micro" style={{ color: 'var(--rust)', marginBottom: '0.2rem' }}>
-                          INVALID SIP-0002 TOKEN
-                        </div>
-                        {ecashInspection.error}
-                      </div>
-                    ) : (
-                      <>
-                        <div
-                          style={{
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'space-between',
-                            gap: '0.5rem',
-                            flexWrap: 'wrap',
-                          }}
-                        >
-                          <span className="mono-label">LOCAL SIP-0002 TOKEN INSPECTION</span>
-                          <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                            <span className="badge badge-olive">VALID BLAKE3 CHECKSUM ✓</span>
-                            <span className="badge badge-olive">UNCONDITIONAL BEARER ✓</span>
-                          </div>
-                        </div>
-
-                        <dl className="ledger-dl">
-                          <div className="ledger-row">
-                            <dt>DECODED AMOUNT</dt>
-                            <dd>
-                              <strong>{formatGrainsWithXsl(ecashInspection.summary.totalAmountGrains)}</strong>
-                              {' '}
-                              <span className="muted">
-                                (required: {formatGrainsWithXsl(order.totalGrains)})
-                              </span>
-                            </dd>
-                          </div>
-                          <div className="ledger-row">
-                            <dt>NOTE COUNT</dt>
-                            <dd>
-                              {ecashInspection.summary.noteCount}{' '}
-                              {ecashInspection.summary.noteCount === 1 ? 'note' : 'notes'}
-                            </dd>
-                          </div>
-                          <div className="ledger-row">
-                            <dt>MINT GATEWAY URL</dt>
-                            <dd>
-                              <code className="inline-code">
-                                {ecashInspection.summary.gatewayUrl || '(none)'}
-                              </code>
-                            </dd>
-                          </div>
-                          <div className="ledger-row">
-                            <dt>FEDERATION ID</dt>
-                            <dd title={ecashInspection.summary.fedId}>
-                              {truncateMiddle(ecashInspection.summary.fedId, 16, 12)}
-                            </dd>
-                          </div>
-                          {ecashInspection.summary.memo && (
-                            <div className="ledger-row">
-                              <dt>TOKEN MEMO</dt>
-                              <dd>{ecashInspection.summary.memo}</dd>
-                            </div>
-                          )}
-                        </dl>
-
-                        {ecashInspection.amountShortfall > 0 && (
-                          <div className="callout" role="alert">
-                            <strong>AMOUNT SHORTFALL:</strong> Token is short by{' '}
-                            {formatGrainsWithXsl(ecashInspection.amountShortfall)} compared to the
-                            order total.
-                          </div>
-                        )}
-
-                        {!ecashInspection.mintAccepted && (
-                          <div className="callout callout-gold" role="alert">
-                            <strong>UNRECOGNIZED MINT:</strong> Gateway URL{' '}
-                            <code className="inline-code">{ecashInspection.summary.gatewayUrl}</code>{' '}
-                            is not in the merchant&apos;s accepted mint list. Confirm with the
-                            merchant before sending.
-                          </div>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
-
-                <div className="field-group">
-                  <label htmlFor={`ecash-note-${order.orderId}`} className="field-label">
-                    PAYMENT NOTE (OPTIONAL)
-                  </label>
-                  <input
-                    id={`ecash-note-${order.orderId}`}
-                    type="text"
-                    className="input"
-                    placeholder="Optional note to merchant"
-                    value={paymentNote}
-                    onChange={(e) => setPaymentNote(e.target.value)}
-                    disabled={busyAction !== null}
-                  />
-                </div>
-
-                <button
-                  type="submit"
-                  className="btn"
-                  disabled={busyAction !== null || !ecashInspection?.valid}
-                >
-                  {busyAction === 'send_payment'
-                    ? 'ENCRYPTING & SENDING BEARER NOTE…'
-                    : ecashInspection?.valid &&
-                        (ecashInspection.amountShortfall > 0 || !ecashInspection.mintAccepted)
-                      ? 'SEND ENCRYPTED ECASH TOKEN ANYWAY →'
-                      : 'SEND ENCRYPTED ECASH TOKEN →'}
-                </button>
-              </form>
-            </section>
-          )
+              <button
+                type="submit"
+                className="btn"
+                disabled={busyAction !== null || !ecashInspection?.valid}
+              >
+                {busyAction === 'send_payment'
+                  ? 'SENDING ECASH TOKEN…'
+                  : ecashInspection?.valid &&
+                      (ecashInspection.amountShortfall > 0 || !ecashInspection.mintAccepted)
+                    ? 'SEND ENCRYPTED ECASH TOKEN ANYWAY →'
+                    : 'SEND ENCRYPTED ECASH TOKEN →'}
+              </button>
+            </form>
+          </section>
         )}
 
         {order.status === 'accepted' && order.viewerRole === 'merchant' && (
           <div className="callout callout-gold" role="status">
             <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
-              AWAITING BUYER PAYMENT
+              AWAITING BUYER ECASH PAYMENT
             </div>
             <p style={{ marginBottom: '0.65rem' }}>
-              Your payment destination has been sent privately to the buyer. Once they submit an L1
-              txid or SIP-0002 eCash token, it will appear here for verification.
+              Your accepted eCash mint has been shared privately with the buyer. Once they send an
+              eCash token, a scannable QR code and claim button will appear right here.
             </p>
             <button
               type="button"
@@ -1538,187 +1232,13 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
         )}
 
         {/* ============================================================
-            c. PAYMENT VERIFICATION & MERCHANT CONFIRMATION
+            c. ECASH TOKEN CLAIM QR & SELLER CONFIRMATION
            ============================================================ */}
         {showPaymentSection && (
-          <section style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }} aria-label="Payment verification">
-            {/* L1 Chain Ledger Card */}
-            {order.paymentTxid && (
-              <div className="order-chain-ledger">
-                <div
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: '0.75rem',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div>
-                    <div className="mono-label" style={{ color: 'var(--olive)' }}>
-                      SCRUPLE LAYER 1 PAYMENT PROOF
-                    </div>
-                    {order.paymentSentAt && (
-                      <div className="mono-micro muted" style={{ marginTop: '0.18rem' }}>
-                        SUBMITTED {formatExactTimestamp(order.paymentSentAt)}
-                      </div>
-                    )}
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                    <a
-                      href={explorerTxUrl(
-                        order.paymentTxid,
-                        config.explorerUrl,
-                        config.scrupleNetwork,
-                      )}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="btn btn-xs btn-subtle"
-                    >
-                      EXPLORER ↗
-                    </a>
-                    <button
-                      type="button"
-                      className="btn btn-sm"
-                      disabled={verifyingChain}
-                      onClick={() => void handleVerifyOnChain()}
-                    >
-                      {verifyingChain ? 'VERIFYING ON-CHAIN…' : 'VERIFY ON-CHAIN →'}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="qr-uri-bar">
-                  <code className="qr-uri-code" title={order.paymentTxid}>
-                    {order.paymentTxid}
-                  </code>
-                  <button
-                    type="button"
-                    className="qr-copy-btn"
-                    onClick={() => void flashCopy('txid', order.paymentTxid!)}
-                  >
-                    {copiedKey === 'txid' ? 'COPIED ✓' : 'COPY TXID'}
-                  </button>
-                </div>
-
-                {chainError && (
-                  <div className="callout" role="alert">
-                    {chainError}
-                  </div>
-                )}
-
-                {chainResult && (
-                  <div
-                    className="panel"
-                    style={{
-                      padding: '0.9rem 1rem',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.7rem',
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem',
-                        flexWrap: 'wrap',
-                      }}
-                    >
-                      <span className="mono-micro muted">READ-ONLY ON-CHAIN VERIFICATION</span>
-                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
-                        {!chainResult.found ? (
-                          <span className="badge badge-rust">NOT FOUND</span>
-                        ) : chainResult.confirmations > 0 ? (
-                          <span className="badge badge-olive">
-                            {chainResult.confirmations}{' '}
-                            {chainResult.confirmations === 1 ? 'CONFIRMATION' : 'CONFIRMATIONS'}
-                            {chainResult.blockHeight !== null ? ` · BLOCK #${chainResult.blockHeight}` : ''}
-                          </span>
-                        ) : (
-                          <span className="badge badge-gold">
-                            {chainResult.inMempool ? 'IN MEMPOOL (0 CONF)' : 'UNCONFIRMED (0 CONF)'}
-                          </span>
-                        )}
-
-                        {chainResult.found &&
-                          (chainResult.doubleSpendDetected ? (
-                            <span className="badge badge-rust">DOUBLE-SPEND PROOF ALERT!</span>
-                          ) : (
-                            <span className="badge badge-olive">NO DOUBLE-SPEND PROOF ✓</span>
-                          ))}
-                      </div>
-                    </div>
-
-                    {!chainResult.found ? (
-                      <p className="field-hint" style={{ margin: 0 }}>
-                        Transaction was not yet found on the Scruple explorer/node. If just
-                        broadcast, wait a few seconds and re-verify.
-                      </p>
-                    ) : (
-                      <>
-                        {chainResult.doubleSpendDetected && (
-                          <div className="callout" role="alert">
-                            <strong>DOUBLE-SPEND PROOF DETECTED!</strong> A conflicting spend has
-                            been observed for this transaction. Do not confirm payment or ship
-                            until resolved on-chain.
-                          </div>
-                        )}
-
-                        {chainOutputMatch && (
-                          chainOutputMatch.meetsTotal ? (
-                            <div className="callout callout-olive">
-                              <strong>OUTPUT MATCHED ✓</strong> Found{' '}
-                              {formatGrainsWithXsl(chainOutputMatch.matchedGrains)} paying merchant
-                              address{' '}
-                              <code className="inline-code">
-                                {truncateMiddle(chainOutputMatch.expectedAddress, 14, 10)}
-                              </code>{' '}
-                              (meets required {formatGrainsWithXsl(order.totalGrains)}).
-                            </div>
-                          ) : chainOutputMatch.matchedGrains > 0 ? (
-                            <div className="callout callout-gold">
-                              <strong>PARTIAL OUTPUT MATCH:</strong> Found{' '}
-                              {formatGrainsWithXsl(chainOutputMatch.matchedGrains)} to merchant
-                              address, short by{' '}
-                              {formatGrainsWithXsl(chainOutputMatch.shortfallGrains)}.
-                            </div>
-                          ) : (
-                            <div className="callout" role="alert">
-                              <strong>NO MATCHING OUTPUT:</strong> None of the{' '}
-                              {chainResult.outputs.length} output(s) match merchant address{' '}
-                              <code className="inline-code">
-                                {truncateMiddle(chainOutputMatch.expectedAddress, 14, 10)}
-                              </code>
-                              .
-                            </div>
-                          )
-                        )}
-
-                        {chainResult.outputs.length > 0 && (
-                          <dl className="ledger-dl">
-                            {chainResult.outputs.map((out, idx) => (
-                              <div className="ledger-row" key={`${out.addrHash}-${idx}`}>
-                                <dt>OUTPUT #{idx + 1}</dt>
-                                <dd>
-                                  <span style={{ marginRight: '0.55rem' }}>
-                                    {truncateMiddle(out.address ?? out.addrHash, 14, 10)}
-                                  </span>
-                                  <strong>{formatPriceXsl(out.amountGrains)}</strong>
-                                </dd>
-                              </div>
-                            ))}
-                          </dl>
-                        )}
-                      </>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* SIP-0002 eCash Received / Sent Card */}
+          <section
+            style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}
+            aria-label="Scruple eCash payment"
+          >
             {order.paymentEcashToken && (
               <div className="ecash-token-card">
                 <div
@@ -1732,7 +1252,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 >
                   <div>
                     <div className="mono-label" style={{ color: 'var(--gold)' }}>
-                      SIP-0002 BEARER ECASH PAYMENT (NIP-59 E2EE)
+                      SCRUPLE ECASH PAYMENT (END-TO-END ENCRYPTED)
                     </div>
                     {order.paymentSentAt && (
                       <div className="mono-micro muted" style={{ marginTop: '0.18rem' }}>
@@ -1742,85 +1262,131 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                   </div>
                   {paidEcashSummary && (
                     <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
-                      <span className="badge badge-olive">BLAKE3 VALID ✓</span>
+                      <span className="badge badge-olive">VALID ECASH TOKEN ✓</span>
                       {paidEcashSummary.isBearer ? (
-                        <span className="badge badge-olive">BEARER ✓</span>
+                        <span className="badge badge-olive">CLAIMABLE ✓</span>
                       ) : (
-                        <span className="badge badge-rust">LOCKED / NON-BEARER</span>
+                        <span className="badge badge-rust">LOCKED TOKEN</span>
                       )}
                     </div>
                   )}
                 </div>
 
-                {paidEcashSummary && (
-                  <>
-                    <dl className="ledger-dl">
-                      <div className="ledger-row">
-                        <dt>TOKEN VALUE</dt>
-                        <dd>
-                          <strong>{formatGrainsWithXsl(paidEcashSummary.totalAmountGrains)}</strong>
-                        </dd>
-                      </div>
-                      <div className="ledger-row">
-                        <dt>NOTES</dt>
-                        <dd>
-                          {paidEcashSummary.noteCount}{' '}
-                          {paidEcashSummary.noteCount === 1 ? 'note' : 'notes'}
-                        </dd>
-                      </div>
-                      <div className="ledger-row">
-                        <dt>MINT GATEWAY</dt>
-                        <dd>
-                          <code className="inline-code">
-                            {paidEcashSummary.gatewayUrl || '(none)'}
-                          </code>
-                        </dd>
-                      </div>
-                      <div className="ledger-row">
-                        <dt>FEDERATION ID</dt>
-                        <dd title={paidEcashSummary.fedId}>
-                          {truncateMiddle(paidEcashSummary.fedId, 16, 12)}
-                        </dd>
-                      </div>
-                      {paidEcashSummary.memo && (
-                        <div className="ledger-row">
-                          <dt>MEMO</dt>
-                          <dd>{paidEcashSummary.memo}</dd>
+                {/* Scannable Claim QR Code + Token Summary & 1-2-3 Claiming Steps */}
+                <div className="ecash-claim-grid">
+                  <QrCodeBox
+                    value={order.paymentEcashToken}
+                    size={204}
+                    label={
+                      order.viewerRole === 'merchant'
+                        ? 'SCAN TO CLAIM ECASH'
+                        : 'ECASH TOKEN QR'
+                    }
+                    copyText={order.paymentEcashToken}
+                    copyLabel="COPY TOKEN"
+                    caption="Scan with your Scruple eCash wallet or copy the scashA… token"
+                  />
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', minWidth: 0 }}>
+                    {paidEcashSummary && (
+                      <>
+                        <dl className="ledger-dl">
+                          <div className="ledger-row">
+                            <dt>TOKEN VALUE</dt>
+                            <dd>
+                              <strong>
+                                {formatGrainsWithXsl(paidEcashSummary.totalAmountGrains)}
+                              </strong>
+                            </dd>
+                          </div>
+                          <div className="ledger-row">
+                            <dt>NOTES</dt>
+                            <dd>
+                              {paidEcashSummary.noteCount}{' '}
+                              {paidEcashSummary.noteCount === 1 ? 'note' : 'notes'}
+                            </dd>
+                          </div>
+                          <div className="ledger-row">
+                            <dt>MINT URL</dt>
+                            <dd>
+                              <code className="inline-code">
+                                {paidEcashSummary.gatewayUrl || '(none)'}
+                              </code>
+                            </dd>
+                          </div>
+                          <div className="ledger-row">
+                            <dt>MINT ID</dt>
+                            <dd title={paidEcashSummary.fedId}>
+                              {truncateMiddle(paidEcashSummary.fedId, 16, 12)}
+                            </dd>
+                          </div>
+                          {paidEcashSummary.memo && (
+                            <div className="ledger-row">
+                              <dt>MEMO</dt>
+                              <dd>{paidEcashSummary.memo}</dd>
+                            </div>
+                          )}
+                        </dl>
+
+                        {paidEcashSummary.totalAmountGrains < order.totalGrains && (
+                          <div className="callout" role="alert" style={{ margin: 0 }}>
+                            Token value is short by{' '}
+                            {formatGrainsWithXsl(
+                              order.totalGrains - paidEcashSummary.totalAmountGrains,
+                            )}
+                            .
+                          </div>
+                        )}
+
+                        {!paidEcashMintAccepted && (
+                          <div className="callout callout-gold" role="alert" style={{ margin: 0 }}>
+                            Mint URL does not match the accepted mint configured for this order.
+                          </div>
+                        )}
+                      </>
+                    )}
+
+                    {/* Clear 1-2-3 Claiming Steps for Sellers */}
+                    {order.viewerRole === 'merchant' && (
+                      <div
+                        className="panel"
+                        style={{ padding: '0.78rem 0.9rem', background: 'var(--paper)' }}
+                      >
+                        <div className="mono-micro" style={{ color: 'var(--olive)', marginBottom: '0.5rem' }}>
+                          HOW TO CLAIM YOUR ECASH (DIRECT TO YOUR WALLET)
                         </div>
-                      )}
-                    </dl>
-
-                    {paidEcashSummary.totalAmountGrains < order.totalGrains && (
-                      <div className="callout" role="alert">
-                        Token value is short by{' '}
-                        {formatGrainsWithXsl(order.totalGrains - paidEcashSummary.totalAmountGrains)}
-                        .
+                        <ol className="ecash-claim-steps">
+                          <li>
+                            <span className="ecash-claim-step-num" aria-hidden="true">
+                              1
+                            </span>
+                            <span>
+                              <strong>Scan the QR code</strong> with your Scruple eCash wallet, or
+                              copy the <code className="inline-code">scashA…</code> token / CLI
+                              command below.
+                            </span>
+                          </li>
+                          <li>
+                            <span className="ecash-claim-step-num" aria-hidden="true">
+                              2
+                            </span>
+                            <span>
+                              <strong>Claim into your wallet</strong> so the mint swaps the token
+                              into fresh eCash notes only you control.
+                            </span>
+                          </li>
+                          <li>
+                            <span className="ecash-claim-step-num" aria-hidden="true">
+                              3
+                            </span>
+                            <span>
+                              <strong>Confirm payment below</strong> to move this order to
+                              fulfillment.
+                            </span>
+                          </li>
+                        </ol>
                       </div>
                     )}
-
-                    {!paidEcashMintAccepted && (
-                      <div className="callout callout-gold" role="alert">
-                        Gateway URL does not match the accepted mint configured for this order.
-                      </div>
-                    )}
-                  </>
-                )}
-
-                <div>
-                  <div className="mono-micro muted" style={{ marginBottom: '0.3rem' }}>
-                    BEARER TOKEN (scashA…)
-                  </div>
-                  <div className="qr-uri-bar">
-                    <code className="qr-uri-code" title={order.paymentEcashToken}>
-                      {order.paymentEcashToken}
-                    </code>
-                    <button
-                      type="button"
-                      className="qr-copy-btn"
-                      onClick={() => void flashCopy('ecashTok', order.paymentEcashToken!)}
-                    >
-                      {copiedKey === 'ecashTok' ? 'COPIED ✓' : 'COPY TOKEN'}
-                    </button>
                   </div>
                 </div>
 
@@ -1828,8 +1394,8 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                   <div>
                     <div className="mono-micro muted" style={{ marginBottom: '0.35rem' }}>
                       {order.viewerRole === 'merchant'
-                        ? 'CLAIM BEARER NOTE INTO YOUR WALLET (STARK SWAP-ON-RECEIPT)'
-                        : 'MERCHANT CLAIM COMMAND'}
+                        ? 'OR CLAIM VIA SCRUPLE-CASH CLI'
+                        : 'SELLER CLAIM COMMAND'}
                     </div>
                     <div className="code-block">
                       <div className="code-block-chrome">
@@ -1871,26 +1437,22 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                   flexWrap: 'wrap',
                 }}
               >
-                <span className="badge badge-olive">PAYMENT CONFIRMED BY MERCHANT ✓</span>
+                <span className="badge badge-olive">PAYMENT CONFIRMED BY SELLER ✓</span>
                 <span className="mono-micro muted">
                   {formatExactTimestamp(order.paymentConfirmedAt)}
-                  {order.paymentConfirmations !== null
-                    ? ` · ${order.paymentConfirmations} CONF RECORDED`
-                    : ''}
                 </span>
               </div>
             )}
 
-            {/* Merchant Confirm Payment CTA */}
+            {/* Seller Confirm Payment CTA */}
             {order.status === 'payment_sent' && order.viewerRole === 'merchant' && (
               <div className="order-payment-card">
                 <div className="mono-label" style={{ color: 'var(--olive)' }}>
-                  ACTION REQUIRED · CONFIRM PAYMENT RECEIVED
+                  ACTION REQUIRED · CONFIRM ECASH CLAIMED
                 </div>
                 <p style={{ fontSize: '0.9rem', color: 'var(--ink-2)' }}>
-                  {order.rail === 'xsl-l1'
-                    ? 'Verify the transaction on-chain above (confirming zero double-spend proof and output match), then confirm receipt.'
-                    : 'Claim the SIP-0002 bearer token into your own scruple-cash wallet above to finalize STARK swap-on-receipt, then confirm payment.'}
+                  Once you have scanned or claimed the eCash token into your own wallet above,
+                  confirm payment so you can ship or deliver the order.
                 </p>
                 <div className="field-group" style={{ marginBottom: 0 }}>
                   <label htmlFor={`confirm-pay-note-${order.orderId}`} className="field-label">
@@ -1900,7 +1462,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     id={`confirm-pay-note-${order.orderId}`}
                     type="text"
                     className="input"
-                    placeholder="e.g. Payment confirmed, preparing shipment today"
+                    placeholder="e.g. Payment claimed, preparing shipment today"
                     value={confirmPayNote}
                     onChange={(e) => setConfirmPayNote(e.target.value)}
                     disabled={busyAction !== null}
@@ -1924,17 +1486,17 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             {order.status === 'payment_sent' && order.viewerRole === 'buyer' && (
               <div className="callout callout-gold" role="status">
                 <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
-                  PAYMENT SENT · AWAITING MERCHANT CONFIRMATION
+                  ECASH SENT · AWAITING SELLER CONFIRMATION
                 </div>
-                Your payment proof has been transmitted privately. The merchant will verify
-                settlement and move your order to fulfillment.
+                Your encrypted eCash token has been delivered privately. The seller will claim it
+                into their wallet and move your order to fulfillment.
               </div>
             )}
           </section>
         )}
 
         {/* ============================================================
-            d. MERCHANT FULFILLMENT (status === 'payment_confirmed', merchant)
+            d. SELLER FULFILLMENT (status === 'payment_confirmed', merchant)
            ============================================================ */}
         {order.status === 'payment_confirmed' && order.viewerRole === 'merchant' && (
           <section className="order-payment-card" aria-label="Fulfill order">
@@ -2038,7 +1600,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                       id={`fulfill-deliv-notes-${order.orderId}`}
                       className="textarea"
                       style={{ minHeight: 96 }}
-                      placeholder="Summarize deliverables, access credentials, SHA-256 checksums, or next steps…"
+                      placeholder="Summarize deliverables, access credentials, checksums, or next steps…"
                       value={deliveryNotes}
                       onChange={(e) => setDeliveryNotes(e.target.value)}
                       disabled={busyAction !== null}
@@ -2059,7 +1621,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             <div className="mono-label" style={{ color: 'var(--olive)', marginBottom: '0.25rem' }}>
               PAYMENT CONFIRMED · PREPARING FULFILLMENT
             </div>
-            The merchant confirmed receipt of your payment
+            The seller confirmed receipt of your eCash payment
             {order.paymentConfirmedAt ? ` on ${formatExactTimestamp(order.paymentConfirmedAt)}` : ''}.
             {order.listingType === 'physical'
               ? ' Tracking details will appear here once dispatched.'
@@ -2067,7 +1629,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
           </div>
         )}
 
-        {/* Fulfillment / Delivery Receipt (visible to both buyer & merchant once fulfilled) */}
+        {/* Fulfillment / Delivery Receipt */}
         {order.fulfillment && (
           <section
             className="panel"
@@ -2173,7 +1735,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
         )}
 
         {/* ============================================================
-            e. BUYER COMPLETION, VERIFIED RECEIPT (30403) & REVIEW
+            e. BUYER COMPLETION, VERIFIED PURCHASE PROOF & REVIEW
            ============================================================ */}
         {order.status === 'fulfilled' && order.viewerRole === 'buyer' && (
           <section className="order-payment-card" aria-label="Confirm receipt">
@@ -2183,7 +1745,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             <p style={{ fontSize: '0.9rem', color: 'var(--ink-2)' }}>
               Once you have received and inspected your{' '}
               {order.listingType === 'physical' ? 'shipment' : 'deliverables'}, mark the order
-              complete to unlock privacy-preserving completion receipts and verified reviews.
+              complete to unlock Verified Purchase proofs and reviews.
             </p>
             <div className="field-group" style={{ marginBottom: 0 }}>
               <label htmlFor={`complete-note-${order.orderId}`} className="field-label">
@@ -2219,24 +1781,21 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             <div className="mono-label" style={{ color: 'var(--olive)', marginBottom: '0.25rem' }}>
               FULFILLED · AWAITING BUYER RECEIPT CONFIRMATION
             </div>
-            Once the buyer confirms receipt, both parties can publish privacy-preserving{' '}
-            <code className="inline-code">kind: 30403</code> completion proofs.
+            Once the buyer confirms receipt, both parties can confirm the completed order to unlock
+            Verified Purchase badges.
           </div>
         )}
 
         {order.status === 'completed' && (
-          <section className="receipt" aria-label="Verified order proof and review">
-            {mutuallyVerified && <span className="stamp stamp-olive">MUTUALLY VERIFIED ✓</span>}
-            <div className="receipt-header">
-              VERIFIED ORDER PROOF (KIND: 30403) &amp; REPUTATION
-            </div>
+          <section className="receipt" aria-label="Verified purchase proof and review">
+            {mutuallyVerified && <span className="stamp stamp-olive">VERIFIED PURCHASE ✓</span>}
+            <div className="receipt-header">VERIFIED PURCHASE PROOF &amp; REPUTATION</div>
 
             <div className="callout callout-olive" style={{ marginBottom: '0.95rem', fontSize: '0.88rem' }}>
-              Publishing a public completion receipt includes <strong>ZERO amounts</strong>,{' '}
-              <strong>ZERO Scruple addresses</strong>, <strong>ZERO txids</strong>, and{' '}
-              <strong>ZERO shipping or brief data</strong> — only the order ID and listing reference.
-              When both buyer and merchant publish receipts, this order cryptographically unlocks
-              the <strong>VERIFIED PURCHASE ✓</strong> badge.
+              Confirming a completed order publishes <strong>ZERO amounts</strong>,{' '}
+              <strong>ZERO eCash tokens</strong>, and <strong>ZERO shipping or brief data</strong> —
+              only the order reference. When both buyer and seller confirm, this order unlocks the{' '}
+              <strong>VERIFIED PURCHASE ✓</strong> badge.
             </div>
 
             <div
@@ -2249,21 +1808,17 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
               }}
             >
               {myReceiptPublished ? (
-                <span className="badge badge-olive">YOUR RECEIPT PUBLISHED ✓</span>
+                <span className="badge badge-olive">YOUR CONFIRMATION PUBLISHED ✓</span>
               ) : (
-                <span className="badge badge-neutral">YOUR RECEIPT: NOT PUBLISHED</span>
+                <span className="badge badge-neutral">YOUR CONFIRMATION: PENDING</span>
               )}
               {peerReceiptPublished ? (
-                <span className="badge badge-olive">COUNTERPARTY PUBLISHED ✓</span>
+                <span className="badge badge-olive">COUNTERPARTY CONFIRMED ✓</span>
               ) : (
-                <span className="badge badge-gold">AWAITING COUNTERPARTY RECEIPT</span>
+                <span className="badge badge-gold">AWAITING COUNTERPARTY CONFIRMATION</span>
               )}
-              {mutuallyVerified && (
-                <span className="badge badge-olive">MUTUALLY VERIFIED ✓</span>
-              )}
-              {alreadyReviewed && (
-                <span className="badge badge-olive">REVIEW PUBLISHED ✓</span>
-              )}
+              {mutuallyVerified && <span className="badge badge-olive">VERIFIED PURCHASE ✓</span>}
+              {alreadyReviewed && <span className="badge badge-olive">REVIEW PUBLISHED ✓</span>}
             </div>
 
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
@@ -2275,8 +1830,8 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                   onClick={() => void handlePublishReceipt()}
                 >
                   {busyAction === 'publish_receipt'
-                    ? 'PUBLISHING RECEIPT…'
-                    : 'PUBLISH COMPLETION RECEIPT →'}
+                    ? 'PUBLISHING PROOF…'
+                    : 'CONFIRM COMPLETED ORDER →'}
                 </button>
               )}
 
@@ -2306,7 +1861,15 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
            ============================================================ */}
         {order.allowedActions.includes('cancel') && (
           <div className="order-actions-bar" style={{ flexDirection: 'column', alignItems: 'stretch' }}>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.75rem', flexWrap: 'wrap' }}>
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
+                flexWrap: 'wrap',
+              }}
+            >
               <span className="mono-micro muted">
                 NEED TO CANCEL THIS ORDER BEFORE PAYMENT?
               </span>
@@ -2371,9 +1934,9 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
               flexWrap: 'wrap',
             }}
           >
-            <span className="mono-label">ENCRYPTED ORDER TIMELINE</span>
+            <span className="mono-label">ORDER TIMELINE</span>
             <span className="badge badge-neutral">
-              {order.timeline.length} {order.timeline.length === 1 ? 'STEP' : 'STEPS'} · KIND: 1420
+              {order.timeline.length} {order.timeline.length === 1 ? 'STEP' : 'STEPS'} · ENCRYPTED
             </span>
           </div>
 
@@ -2403,7 +1966,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                       <span className="badge badge-neutral">{stepTypeLabel(entry.payload.type)}</span>
                       <span className="mono-micro" style={{ color: 'var(--ink-2)' }}>
-                        {isMine ? 'YOU' : senderName} ({entry.senderRole.toUpperCase()})
+                        {isMine ? 'YOU' : senderName} ({entry.senderRole === 'merchant' ? 'SELLER' : 'BUYER'})
                       </span>
                     </div>
                     <span
@@ -2418,18 +1981,13 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     {entry.payload.type === 'order_created' && (
                       <span>
                         Requested {entry.payload.quantity} × {entry.payload.listingTitle} · Total{' '}
-                        <strong>{formatPriceXsl(entry.payload.totalGrains)}</strong> via{' '}
-                        {entry.payload.rail === 'xsl-ecash' ? 'SIP-0002 eCash' : 'Layer 1 XSL'}.
+                        <strong>{formatPriceXsl(entry.payload.totalGrains)}</strong> via Scruple
+                        eCash.
                       </span>
                     )}
                     {entry.payload.type === 'order_accepted' && (
                       <div>
-                        <span>Order accepted by merchant.</span>
-                        {entry.payload.paymentAddress && (
-                          <div className="mono-micro" style={{ marginTop: '0.2rem' }}>
-                            L1 ADDRESS: {truncateMiddle(entry.payload.paymentAddress, 16, 10)}
-                          </div>
-                        )}
+                        <span>Order accepted by seller.</span>
                         {entry.payload.ecashMintUrl && (
                           <div className="mono-micro" style={{ marginTop: '0.2rem' }}>
                             MINT: {entry.payload.ecashMintUrl}
@@ -2447,14 +2005,9 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     )}
                     {entry.payload.type === 'payment_sent' && (
                       <div>
-                        {entry.payload.txid && (
-                          <div className="mono-micro">
-                            L1 TXID: {truncateMiddle(entry.payload.txid, 16, 12)}
-                          </div>
-                        )}
                         {entry.payload.ecashToken && (
                           <div className="mono-micro">
-                            SIP-0002 BEARER NOTE SENT ({truncateMiddle(entry.payload.ecashToken, 16, 8)})
+                            ECASH TOKEN SENT ({truncateMiddle(entry.payload.ecashToken, 16, 8)})
                           </div>
                         )}
                         {entry.payload.note && (
@@ -2464,10 +2017,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     )}
                     {entry.payload.type === 'payment_confirmed' && (
                       <span>
-                        Merchant confirmed payment receipt
-                        {entry.payload.confirmations !== undefined
-                          ? ` (${entry.payload.confirmations} conf)`
-                          : ''}
+                        Seller confirmed eCash payment
                         {entry.payload.note ? ` — ${entry.payload.note}` : '.'}
                       </span>
                     )}
@@ -2520,7 +2070,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             >
               <div style={{ flex: '1 1 auto' }}>
                 <label htmlFor={`order-note-input-${order.orderId}`} className="field-label">
-                  POST PRIVATE ORDER NOTE (NIP-59 E2EE)
+                  POST PRIVATE ORDER NOTE (END-TO-END ENCRYPTED)
                 </label>
                 <input
                   id={`order-note-input-${order.orderId}`}

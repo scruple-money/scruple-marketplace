@@ -2,7 +2,13 @@ import { useCallback, useEffect, useState } from 'react';
 import { normalizePubkey } from '@scruple-marketplace/shared';
 
 export type AppRoute =
-  | { name: 'browse'; query?: string; category?: string; type?: string; rail?: string }
+  | {
+      name: 'browse';
+      query?: string;
+      category?: string;
+      type?: string;
+      tag?: string;
+    }
   | { name: 'listing'; pubkey: string; slug: string }
   | { name: 'merchant'; pubkey: string }
   | { name: 'sell' }
@@ -17,14 +23,14 @@ export function browsePath(params?: {
   query?: string;
   category?: string;
   type?: string;
-  rail?: string;
+  tag?: string | null;
 }): string {
   if (!params) return '/';
   const search = new URLSearchParams();
   if (params.query?.trim()) search.set('q', params.query.trim());
   if (params.category && params.category !== 'all') search.set('category', params.category);
   if (params.type && params.type !== 'all') search.set('type', params.type);
-  if (params.rail && params.rail !== 'all') search.set('rail', params.rail);
+  if (params.tag?.trim()) search.set('tag', params.tag.trim().toLowerCase());
   const qs = search.toString();
   return qs ? `/?${qs}` : '/';
 }
@@ -75,8 +81,8 @@ export function parseRoute(pathname: string, search = ''): AppRoute {
     const query = sp.get('q') ?? undefined;
     const category = sp.get('category') ?? undefined;
     const type = sp.get('type') ?? undefined;
-    const rail = sp.get('rail') ?? undefined;
-    return { name: 'browse', query, category, type, rail };
+    const tag = sp.get('tag')?.trim().toLowerCase() || undefined;
+    return { name: 'browse', query, category, type, tag };
   }
 
   if (segments[0] === 'listing' && segments.length >= 3) {
@@ -124,7 +130,10 @@ export function parseRoute(pathname: string, search = ''): AppRoute {
   return { name: 'not_found', path: cleanPath };
 }
 
-export function navigate(path: string, options?: { replace?: boolean }): void {
+export function navigate(
+  path: string,
+  options?: { replace?: boolean; scroll?: boolean },
+): void {
   if (typeof window === 'undefined') return;
   const target = path.startsWith('/') ? path : `/${path}`;
   const current = `${window.location.pathname}${window.location.search}`;
@@ -134,7 +143,9 @@ export function navigate(path: string, options?: { replace?: boolean }): void {
     } else {
       window.history.pushState(null, '', target);
     }
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    if (options?.scroll !== false) {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+    }
   }
   window.dispatchEvent(new CustomEvent(NAVIGATE_EVENT, { detail: { path: target } }));
 }
@@ -168,9 +179,12 @@ export function useRoute(): {
     };
   }, []);
 
-  const nav = useCallback((target: string, options?: { replace?: boolean }) => {
-    navigate(target, options);
-  }, []);
+  const nav = useCallback(
+    (target: string, options?: { replace?: boolean; scroll?: boolean }) => {
+      navigate(target, options);
+    },
+    [],
+  );
 
   return {
     route: parseRoute(loc.pathname, loc.search),

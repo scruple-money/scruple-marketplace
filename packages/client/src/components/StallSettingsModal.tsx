@@ -1,14 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   isValidMintUrl,
-  validateScrupleAddress,
   validateStallInput,
   type MerchantStall,
   type MerchantStallInput,
-  type ScrupleRail,
 } from '@scruple-marketplace/shared';
 import { useMarketplace } from '../state/MarketplaceContext';
 import { MediaUploader } from './MediaUploader';
+
+const FALLBACK_DEFAULT_MINT = 'https://scruple.grownostr.org';
 
 export interface StallSettingsModalProps {
   open: boolean;
@@ -34,9 +34,7 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
   const [shippingOrigin, setShippingOrigin] = useState('');
   const [responseTime, setResponseTime] = useState('');
   const [website, setWebsite] = useState('');
-  const [acceptedRails, setAcceptedRails] = useState<ScrupleRail[]>(['xsl-l1', 'xsl-ecash']);
-  const [xslAddress, setXslAddress] = useState('');
-  const [ecashMints, setEcashMints] = useState<string[]>([]);
+  const [ecashMints, setEcashMints] = useState<string[]>([FALLBACK_DEFAULT_MINT]);
   const [mintInput, setMintInput] = useState('');
   const [shippingPolicy, setShippingPolicy] = useState('');
   const [returnPolicy, setReturnPolicy] = useState('');
@@ -45,8 +43,16 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const wasOpenRef = useRef(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+
+  // Initialize form fields strictly on closed -> open transitions so parent re-renders never wipe typed input
   useEffect(() => {
-    if (!open) return;
+    const wasOpen = wasOpenRef.current;
+    wasOpenRef.current = open;
+    if (!open || wasOpen) return;
+
     setName(initialStall?.name ?? '');
     setTagline(initialStall?.tagline ?? '');
     setDescription(initialStall?.description ?? '');
@@ -56,54 +62,36 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
     setShippingOrigin(initialStall?.shippingOrigin ?? '');
     setResponseTime(initialStall?.responseTime ?? '');
     setWebsite(initialStall?.website ?? '');
-    setAcceptedRails(
-      initialStall?.acceptedRails?.length
-        ? [...initialStall.acceptedRails]
-        : ['xsl-l1', 'xsl-ecash'],
-    );
-    setXslAddress(initialStall?.xslAddress ?? '');
     setEcashMints(
       initialStall?.ecashMints?.length
         ? [...initialStall.ecashMints]
         : config.defaultEcashMints.length > 0
           ? [...config.defaultEcashMints]
-          : [],
+          : [FALLBACK_DEFAULT_MINT],
     );
     setMintInput('');
     setShippingPolicy(initialStall?.shippingPolicy ?? '');
     setReturnPolicy(initialStall?.returnPolicy ?? '');
     setError(null);
     setSaving(false);
+  }, [open, initialStall, config.defaultEcashMints]);
 
+  useEffect(() => {
+    if (!open) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open, initialStall, config.defaultEcashMints, onClose]);
+  }, [open]);
 
   if (!open) return null;
-
-  const trimmedAddr = xslAddress.trim();
-  const addrValidation = trimmedAddr
-    ? validateScrupleAddress(trimmedAddr, config.scrupleNetwork)
-    : null;
-
-  const toggleRail = (rail: ScrupleRail) => {
-    setAcceptedRails((prev) => {
-      if (prev.includes(rail)) {
-        if (prev.length === 1) return prev; // Keep at least one active rail
-        return prev.filter((r) => r !== rail);
-      }
-      return [...prev, rail];
-    });
-  };
 
   const handleAddMint = () => {
     const clean = mintInput.trim().replace(/\/+$/, '');
     if (!clean) return;
     if (!isValidMintUrl(clean)) {
-      setError('Enter a valid https:// SIP-0002 eCash mint URL.');
+      setError('Enter a valid https:// eCash mint URL.');
       return;
     }
     setError(null);
@@ -130,8 +118,8 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
       shippingOrigin: shippingOrigin.trim() || null,
       responseTime: responseTime.trim() || null,
       website: website.trim() || null,
-      acceptedRails,
-      xslAddress: trimmedAddr || null,
+      acceptedRails: ['xsl-ecash'],
+      xslAddress: null,
       ecashMints,
       shippingPolicy: shippingPolicy.trim() || null,
       returnPolicy: returnPolicy.trim() || null,
@@ -150,7 +138,7 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
       onSaved?.(saved);
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to publish storefront settings.');
+      setError(err instanceof Error ? err.message : 'Failed to save storefront settings.');
     } finally {
       setSaving(false);
     }
@@ -168,7 +156,7 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
         <div className="modal-head">
           <div>
             <div className="eyebrow" style={{ marginBottom: '0.3rem' }}>
-              MERCHANT STOREFRONT · KIND 30017
+              MERCHANT STOREFRONT
             </div>
             <h2 id="stall-modal-title" className="modal-title">
               {initialStall ? 'Configure Storefront Settings' : 'Create Merchant Storefront'}
@@ -234,7 +222,7 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
                 id="stall-bio"
                 className="textarea"
                 rows={4}
-                placeholder="Introduce your craft, fulfillment workflow, security track record, or turnaround commitments…"
+                placeholder="Introduce your craft, fulfillment workflow, track record, or turnaround commitments…"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
               />
@@ -315,85 +303,31 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
               />
             </div>
 
-            {/* Payment Rails & Non-Custodial Settlement Defaults */}
+            {/* Scruple eCash Payment Settings */}
             <div
               className="panel"
               style={{ padding: '1rem', background: 'var(--paper)', marginBottom: '1rem' }}
             >
-              <div className="eyebrow" style={{ marginBottom: '0.75rem' }}>
-                NON-CUSTODIAL SCRUPLE SETTLEMENT DEFAULTS
+              <div className="eyebrow" style={{ marginBottom: '0.65rem' }}>
+                SCRUPLE ECASH PAYMENTS
               </div>
 
-              <div className="field-group">
-                <label className="field-label">ACCEPTED PAYMENT RAILS *</label>
-                <div className="rail-toggle-grid">
-                  <button
-                    type="button"
-                    className={`rail-toggle-btn${acceptedRails.includes('xsl-l1') ? ' selected' : ''}`}
-                    onClick={() => toggleRail('xsl-l1')}
-                  >
-                    <span>LAYER 1 (XSL ON-CHAIN)</span>
-                    <span className="mono-micro">
-                      {acceptedRails.includes('xsl-l1') ? 'ENABLED ✓' : 'OFF'}
-                    </span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`rail-toggle-btn${acceptedRails.includes('xsl-ecash') ? ' selected' : ''}`}
-                    onClick={() => toggleRail('xsl-ecash')}
-                  >
-                    <span>SIP-0002 ECASH</span>
-                    <span className="mono-micro">
-                      {acceptedRails.includes('xsl-ecash') ? 'ENABLED ✓' : 'OFF'}
-                    </span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="field-group">
-                <label htmlFor="stall-xsl-address" className="field-label">
-                  DEFAULT L1 BECH32M ADDRESS ({config.scrupleNetwork.toUpperCase()})
-                </label>
-                <input
-                  id="stall-xsl-address"
-                  type="text"
-                  className="input input-mono"
-                  placeholder={
-                    config.scrupleNetwork === 'testnet'
-                      ? 'txsl1p...'
-                      : config.scrupleNetwork === 'devnet'
-                        ? 'dxsl1p...'
-                        : 'xsl1p...'
-                  }
-                  value={xslAddress}
-                  onChange={(e) => setXslAddress(e.target.value)}
-                />
-                {addrValidation && (
-                  <div
-                    className={addrValidation.ok ? 'field-hint' : 'field-error'}
-                    style={addrValidation.ok ? { color: 'var(--olive)' } : undefined}
-                  >
-                    {addrValidation.ok
-                      ? `✓ Valid ${addrValidation.parsed.format.toUpperCase()} v${addrValidation.parsed.version} Scruple address${addrValidation.parsed.network ? ` (${addrValidation.parsed.network})` : ''}.`
-                      : addrValidation.error}
-                  </div>
-                )}
-                <div className="field-hint">
-                  You can also issue a fresh per-order receiving address whenever you accept an
-                  encrypted order.
-                </div>
+              <div className="callout callout-olive" style={{ marginBottom: '0.85rem', fontSize: '0.88rem' }}>
+                Buyers send encrypted eCash tokens directly to you inside your{' '}
+                <strong>Orders</strong> inbox — scan the QR or copy the token into your wallet to
+                claim.
               </div>
 
               <div className="field-group" style={{ marginBottom: 0 }}>
                 <label htmlFor="stall-mint-input" className="field-label">
-                  ACCEPTED SIP-0002 ECASH MINT URLS
+                  ACCEPTED ECASH MINTS
                 </label>
                 <div style={{ display: 'flex', gap: '0.45rem' }}>
                   <input
                     id="stall-mint-input"
                     type="url"
                     className="input input-mono"
-                    placeholder="https://mint.scruple.money"
+                    placeholder="https://scruple.grownostr.org"
                     value={mintInput}
                     onChange={(e) => setMintInput(e.target.value)}
                     onKeyDown={(e) => {
@@ -487,7 +421,7 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
 
           <div className="modal-footer">
             <span className="mono-micro muted">
-              SIGNED BY YOUR NOSTR KEY · STORED ON MARKETPLACE RELAY
+              SIGNED BY YOUR ACCOUNT · PUBLISHED TO SCRUPLE MARKETPLACE
             </span>
             <div style={{ display: 'flex', gap: '0.55rem' }}>
               <button type="button" className="btn btn-sm btn-ghost" onClick={onClose}>
@@ -499,9 +433,9 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
                 disabled={saving || uploading}
               >
                 {uploading
-                  ? 'UPLOADING MEDIA…'
+                  ? 'UPLOADING PHOTOS…'
                   : saving
-                    ? 'PUBLISHING STOREFRONT…'
+                    ? 'SAVING STOREFRONT…'
                     : 'SAVE STOREFRONT →'}
               </button>
             </div>

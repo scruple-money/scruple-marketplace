@@ -13,7 +13,7 @@ import {
   type ScrupleNetwork,
 } from './scruple-address.js';
 
-export const SCRUPLE_RAILS = ['xsl-l1', 'xsl-ecash'] as const;
+export const SCRUPLE_RAILS = ['xsl-ecash'] as const;
 export type ScrupleRail = (typeof SCRUPLE_RAILS)[number];
 
 export const LISTING_TYPES = ['physical', 'digital', 'service'] as const;
@@ -40,88 +40,214 @@ export const MARKETPLACE_CATEGORIES: readonly MarketplaceCategory[] = [
   // Physical Goods
   {
     slug: 'hardware-electronics',
-    name: 'Hardware & Electronics',
+    name: 'Electronics & Hardware',
     group: 'physical',
-    description: 'Mining rigs, node kits, signing devices, cables, enclosures, and custom PCBs.',
+    description: 'Computers, components, miners, nodes, gadgets, and tech accessories.',
     order: 1,
   },
   {
     slug: 'apparel-merch',
-    name: 'Apparel & Merch',
+    name: 'Clothing & Accessories',
     group: 'physical',
-    description: 'Embroidered caps, heavyweight tees, patches, pins, and Scruple-branded goods.',
+    description: 'Apparel, streetwear, caps, footwear, bags, and wearable goods.',
     order: 2,
   },
   {
     slug: 'art-collectibles',
     name: 'Art & Collectibles',
     group: 'physical',
-    description: 'Fine prints, minted medallions, letterpress editions, and hand-numbered artifacts.',
+    description: 'Original artwork, prints, coins, numismatics, sculptures, and rare items.',
     order: 3,
   },
   {
     slug: 'books-print',
-    name: 'Books & Print',
+    name: 'Books, Zines & Print',
     group: 'physical',
-    description: 'Printed manuals, cryptography zines, hardcover monographs, and technical references.',
+    description: 'Physical books, independent press, magazines, posters, and stationery.',
     order: 4,
   },
   {
     slug: 'home-goods',
-    name: 'Home & Desk Goods',
+    name: 'Home, Kitchen & Living',
     group: 'physical',
-    description: 'Crafted desk instruments, ceramics, leatherwork, coffee, and everyday physical goods.',
+    description: 'Furniture, decor, cookware, lighting, desk gear, and everyday home essentials.',
     order: 5,
+  },
+  {
+    slug: 'food-coffee-tea',
+    name: 'Food, Coffee & Specialty Goods',
+    group: 'physical',
+    description: 'Small-batch coffee, tea, honey, spices, snacks, and artisanal pantry goods.',
+    order: 6,
+  },
+  {
+    slug: 'health-wellness',
+    name: 'Health, Fitness & Personal Care',
+    group: 'physical',
+    description: 'Fitness gear, natural soaps, skincare, supplements, and wellness goods.',
+    order: 7,
+  },
+  {
+    slug: 'outdoors-sports',
+    name: 'Outdoors, Sports & Gear',
+    group: 'physical',
+    description: 'Camping, hiking, cycling, EDC gear, and sporting equipment.',
+    order: 8,
+  },
+  {
+    slug: 'tools-diy',
+    name: 'Tools, Workshop & DIY',
+    group: 'physical',
+    description: 'Hand tools, power tools, 3D-printed parts, maker kits, and workshop gear.',
+    order: 9,
+  },
+  {
+    slug: 'music-audio',
+    name: 'Music, Vinyl & Audio Gear',
+    group: 'physical',
+    description: 'Instruments, vinyl records, synthesizers, headphones, and studio gear.',
+    order: 10,
+  },
+  {
+    slug: 'games-toys',
+    name: 'Games, Toys & Hobbies',
+    group: 'physical',
+    description: 'Board games, retro consoles, trading cards, models, and hobby kits.',
+    order: 11,
+  },
+  {
+    slug: 'jewelry-watches',
+    name: 'Jewelry & Watches',
+    group: 'physical',
+    description: 'Handmade jewelry, precious metals, mechanical watches, and fine accessories.',
+    order: 12,
+  },
+  {
+    slug: 'crafts-handmade',
+    name: 'Handmade & Crafts',
+    group: 'physical',
+    description: 'Leatherwork, woodworking, ceramics, textiles, and bespoke artisan goods.',
+    order: 13,
+  },
+  {
+    slug: 'automotive-parts',
+    name: 'Automotive & Mobility',
+    group: 'physical',
+    description: 'Car parts, e-bikes, motorcycle gear, and maintenance accessories.',
+    order: 14,
   },
   {
     slug: 'physical-other',
     name: 'Other Physical Goods',
     group: 'physical',
-    description: 'Tangible items shipped directly from merchant to buyer.',
-    order: 6,
+    description: 'Unique shipped items that do not fit another category.',
+    order: 15,
   },
-  // Digital Products & Fixed Services
+  // Digital Products & Services
   {
     slug: 'code-review-audit',
-    name: 'Code Review & Audits',
+    name: 'Code Reviews & Security Audits',
     group: 'digital-service',
-    description: 'Fixed-scope security reviews, Rust/TypeScript audits, and architecture critiques.',
-    order: 7,
+    description: 'Architecture reviews, pull request audits, security checks, and bug hunts.',
+    order: 16,
   },
   {
     slug: 'web-app-builds',
-    name: 'Web & App Builds',
+    name: 'Websites & App Development',
     group: 'digital-service',
-    description: 'Fixed-price landing pages, Nostr integrations, bots, CLI tools, and front-end builds.',
-    order: 8,
+    description: 'Custom websites, mobile apps, backends, bots, and full-stack builds.',
+    order: 17,
+  },
+  {
+    slug: 'ai-automation',
+    name: 'AI, Agents & Automation',
+    group: 'digital-service',
+    description: 'Custom AI workflows, agent integrations, scripts, and process automation.',
+    order: 18,
   },
   {
     slug: 'design-media',
-    name: 'Design & Media',
+    name: 'Design, Branding & Video',
     group: 'digital-service',
-    description: 'Brand identity packs, typography, illustration, SVG icons, and motion assets.',
-    order: 9,
+    description: 'Logos, UI/UX design, illustration, video editing, and photography.',
+    order: 19,
+  },
+  {
+    slug: 'writing-editing',
+    name: 'Writing, Copy & Translation',
+    group: 'digital-service',
+    description: 'Technical docs, copywriting, editing, ghostwriting, and translation.',
+    order: 20,
+  },
+  {
+    slug: 'marketing-growth',
+    name: 'Marketing, SEO & Social',
+    group: 'digital-service',
+    description: 'SEO audits, content strategy, growth campaigns, and community management.',
+    order: 21,
   },
   {
     slug: 'consulting-ops',
-    name: 'Consulting & Ops',
+    name: 'Consulting & Technical Ops',
     group: 'digital-service',
-    description: 'Node setup, relay hardening, federation ops, and fixed-duration technical advisory.',
-    order: 10,
+    description: 'Advisory calls, Linux/DevOps, server hosting, and infrastructure setup.',
+    order: 22,
+  },
+  {
+    slug: 'tutoring-coaching',
+    name: 'Tutoring, Courses & Coaching',
+    group: 'digital-service',
+    description: '1-on-1 lessons, coding mentorship, language tutoring, and skill coaching.',
+    order: 23,
+  },
+  {
+    slug: 'audio-music-production',
+    name: 'Audio, Voiceover & Music',
+    group: 'digital-service',
+    description: 'Mixing, mastering, podcast editing, jingles, sound design, and voiceovers.',
+    order: 24,
+  },
+  {
+    slug: 'data-research',
+    name: 'Data, Research & Analysis',
+    group: 'digital-service',
+    description: 'Data pipelines, dashboards, market research, and quantitative analysis.',
+    order: 25,
+  },
+  {
+    slug: 'business-finance',
+    name: 'Business, Operations & Strategy',
+    group: 'digital-service',
+    description: 'Business plans, spreadsheets, financial modeling, and operational templates.',
+    order: 26,
+  },
+  {
+    slug: 'gaming-digital',
+    name: 'Gaming & Virtual Services',
+    group: 'digital-service',
+    description: 'Game servers, coaching, custom mods, and digital gaming services.',
+    order: 27,
+  },
+  {
+    slug: 'software-templates',
+    name: 'Software, Scripts & Templates',
+    group: 'digital-service',
+    description: 'CLI tools, plugins, SaaS starter kits, UI kits, and developer templates.',
+    order: 28,
   },
   {
     slug: 'digital-downloads',
-    name: 'Digital Downloads',
+    name: 'Ebooks, Guides & Downloads',
     group: 'digital-service',
-    description: 'Guides, templates, datasets, CAD/3D files, e-books, and software licenses.',
-    order: 11,
+    description: 'Ebooks, PDF guides, datasets, icon packs, wallpapers, and instant downloads.',
+    order: 29,
   },
   {
     slug: 'service-other',
-    name: 'Other Services & Digital',
+    name: 'Other Digital & Services',
     group: 'digital-service',
-    description: 'Any fixed-price digital product or scoped service settled in Scruple.',
-    order: 12,
+    description: 'Custom fixed-price services and digital goods outside other categories.',
+    order: 30,
   },
 ] as const;
 
@@ -201,7 +327,7 @@ const TAG_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const HEX_64_RE = /^[0-9a-fA-F]{64}$/;
 
 export function isScrupleRail(value: unknown): value is ScrupleRail {
-  return value === 'xsl-l1' || value === 'xsl-ecash';
+  return value === 'xsl-ecash';
 }
 
 export function isListingType(value: unknown): value is ListingType {
@@ -396,10 +522,13 @@ export function validateStallInput(
       return { ok: false, error: 'website must be a valid URL.' };
     }
   }
-  if (input.acceptedRails) {
+  if (input.acceptedRails !== undefined) {
+    if (!Array.isArray(input.acceptedRails) || input.acceptedRails.length === 0) {
+      return { ok: false, error: 'Scruple Marketplace accepts eCash payments only.' };
+    }
     for (const r of input.acceptedRails) {
       if (!isScrupleRail(r)) {
-        return { ok: false, error: `Invalid payment rail: ${String(r)}.` };
+        return { ok: false, error: 'Scruple Marketplace accepts eCash payments only.' };
       }
     }
   }
@@ -433,9 +562,13 @@ export function buildStallTemplate(
   if (!valid.ok) throw new Error(valid.error);
 
   const stallId = (input.stallId ?? 'default').trim().toLowerCase();
-  const rails = Array.from(
-    new Set(input.acceptedRails && input.acceptedRails.length > 0 ? input.acceptedRails : ['xsl-l1']),
-  ) as ScrupleRail[];
+  const rails: ScrupleRail[] = Array.from(
+    new Set(
+      input.acceptedRails && input.acceptedRails.length > 0
+        ? input.acceptedRails
+        : (['xsl-ecash'] as const),
+    ),
+  );
 
   const tags: string[][] = [];
   if (input.protect) tags.push(['-']);
@@ -493,9 +626,13 @@ export function parseStallEvent(event: NostrEvent): MerchantStall | null {
   }
   if (!name) return null;
 
-  const acceptedRails = Array.from(
-    new Set(getAllTagValues(event.tags, 'rail').filter(isScrupleRail)),
-  );
+  const rawRailTags = getAllTagValues(event.tags, 'rail')
+    .map((r) => r.trim())
+    .filter(Boolean);
+  if (rawRailTags.length > 0 && !rawRailTags.includes('xsl-ecash')) {
+    return null;
+  }
+  const acceptedRails: ScrupleRail[] = ['xsl-ecash'];
   const rawXslAddr = getTagValue(event.tags, 'xsl_address');
   const parsedAddr = rawXslAddr ? parseScrupleAddress(rawXslAddr) : null;
   const xslAddress = parsedAddr && parsedAddr.ok ? parsedAddr.address : null;
@@ -523,7 +660,7 @@ export function parseStallEvent(event: NostrEvent): MerchantStall | null {
     shippingPolicy: getTagValue(event.tags, 'shipping_policy')?.trim() ?? null,
     returnPolicy: getTagValue(event.tags, 'return_policy')?.trim() ?? null,
     responseTime: getTagValue(event.tags, 'response_time')?.trim() ?? null,
-    acceptedRails: acceptedRails.length > 0 ? acceptedRails : ['xsl-l1'],
+    acceptedRails,
     xslAddress,
     ecashMints,
     website: getTagValue(event.tags, 'website')?.trim() ?? null,
@@ -588,7 +725,7 @@ export interface MarketplaceListingInput {
   listingType: ListingType;
   category: string;
   priceGrains: number;
-  acceptedRails: readonly ScrupleRail[];
+  acceptedRails?: readonly ScrupleRail[];
   status?: ListingStatus;
   stock?: number | null;
   condition?: PhysicalCondition | null;
@@ -637,12 +774,14 @@ export function validateListingInput(
   if (!isPositiveSafeInt(input.priceGrains)) {
     return { ok: false, error: 'priceGrains must be a positive safe integer.' };
   }
-  if (!Array.isArray(input.acceptedRails) || input.acceptedRails.length === 0) {
-    return { ok: false, error: 'At least one Scruple payment rail is required.' };
-  }
-  for (const r of input.acceptedRails) {
-    if (!isScrupleRail(r)) {
-      return { ok: false, error: `Invalid payment rail: ${String(r)}.` };
+  if (input.acceptedRails !== undefined) {
+    if (!Array.isArray(input.acceptedRails) || input.acceptedRails.length === 0) {
+      return { ok: false, error: 'Scruple Marketplace accepts eCash payments only.' };
+    }
+    for (const r of input.acceptedRails) {
+      if (!isScrupleRail(r)) {
+        return { ok: false, error: 'Scruple Marketplace accepts eCash payments only.' };
+      }
     }
   }
   const status = input.status ?? 'active';
@@ -750,7 +889,13 @@ export function buildListingTemplate(
   const slug = input.slug.trim().toLowerCase();
   const category = input.category.trim().toLowerCase();
   const status: ListingStatus = input.status ?? 'active';
-  const rails = Array.from(new Set(input.acceptedRails));
+  const rails: ScrupleRail[] = Array.from(
+    new Set(
+      input.acceptedRails && input.acceptedRails.length > 0
+        ? input.acceptedRails
+        : (['xsl-ecash'] as const),
+    ),
+  );
 
   const tags: string[][] = [];
   if (input.protect) tags.push(['-']);
@@ -876,8 +1021,13 @@ export function parseListingEvent(event: NostrEvent): MarketplaceListing | null 
   }
   if (priceGrains === null) return null;
 
-  const rawRails = Array.from(new Set(getAllTagValues(event.tags, 'rail').filter(isScrupleRail)));
-  const acceptedRails: ScrupleRail[] = rawRails.length > 0 ? rawRails : ['xsl-l1'];
+  const rawRailTags = getAllTagValues(event.tags, 'rail')
+    .map((r) => r.trim())
+    .filter(Boolean);
+  if (rawRailTags.length > 0 && !rawRailTags.includes('xsl-ecash')) {
+    return null;
+  }
+  const acceptedRails: ScrupleRail[] = ['xsl-ecash'];
 
   const rawStatus = getTagValue(event.tags, 'status');
   const status: ListingStatus = isListingStatus(rawStatus) ? rawStatus : 'active';

@@ -8,6 +8,8 @@ import { AdminQueueTab } from '../components/admin/AdminQueueTab';
 import { fetchAdminStats } from '../lib/api-client';
 import { copyToClipboard, formatCount } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
+import { adminPath } from '../lib/routes';
+import { SITE_NAME, usePageSeo } from '../lib/seo';
 import { useAuth } from '../state/AuthContext';
 import { useMarketplace } from '../state/MarketplaceContext';
 import { useProfile } from '../state/useProfile';
@@ -44,6 +46,14 @@ export const AdminPage: React.FC<{
   } | null>(null);
   const [copiedEnv, setCopiedEnv] = useState(false);
   const [copiedPubkey, setCopiedPubkey] = useState(false);
+
+  usePageSeo({
+    title: `Marketplace Admin — ${SITE_NAME}`,
+    description: 'Moderation queue, merchant controls, and API access for Scruple Marketplace administrators.',
+    canonicalPath: adminPath(),
+    robots: 'noindex, nofollow',
+    jsonLd: null,
+  });
 
   const devMode = httpSession?.devMode ?? config.devMode;
   const adminConfigured = httpSession?.adminConfigured ?? Boolean(config.adminConfigured);

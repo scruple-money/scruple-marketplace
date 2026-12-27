@@ -94,11 +94,11 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
       const files = Array.from(fileList);
       if (files.length === 0) return;
       if (!signer) {
-        setError('Sign in with Nostr to upload images to Blossom.');
+        setError('Sign in to upload photos.');
         return;
       }
       if (!blossomUrl) {
-        setError('Blossom media server is not configured.');
+        setError('Photo uploads are not currently configured.');
         return;
       }
 
@@ -228,7 +228,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
           disabled={!canUpload || (!single && images.length >= effectiveLimit)}
           onClick={() => inputRef.current?.click()}
         >
-          + UPLOAD {single ? 'IMAGE' : 'IMAGES'}
+          + UPLOAD {single ? 'PHOTO' : 'PHOTOS'}
         </button>
         <input
           ref={inputRef}
@@ -243,7 +243,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
         />
         <span className="media-uploader-hint">
           {!signer
-            ? 'SIGN IN TO UPLOAD VIA BLOSSOM'
+            ? 'SIGN IN TO UPLOAD PHOTOS'
             : `DRAG & DROP · ${images.length}/${effectiveLimit} · MAX ${maxLabel.toUpperCase()}`}
         </span>
       </div>
@@ -317,7 +317,7 @@ export const MediaUploader: React.FC<MediaUploaderProps> = ({
             <div key={`${url}-${idx}`} className="media-thumb-card">
               {!single && idx === 0 && <span className="media-thumb-cover">COVER</span>}
               <div className="media-thumb-frame">
-                <img src={url} alt={`Listing media ${idx + 1}`} loading="lazy" referrerPolicy="no-referrer" />
+                <img src={url} alt={`Uploaded photo ${idx + 1}`} loading="lazy" referrerPolicy="no-referrer" />
               </div>
               <div className="media-thumb-actions">
                 {!single && (

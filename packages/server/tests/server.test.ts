@@ -365,7 +365,7 @@ describe('Dynamic Open Graph <meta> injection', () => {
           listingType: 'physical',
           category: 'art-collectibles',
           priceGrains: 450_000_000,
-          acceptedRails: ['xsl-l1', 'xsl-ecash'],
+          acceptedRails: ['xsl-ecash'],
           images: ['/media/plate777.png'],
         }),
         sk,
@@ -406,10 +406,16 @@ describe('Dynamic Open Graph <meta> injection', () => {
         'https://marketplace.scruple.money',
         db,
       );
-      expect(listingHtml).toContain('Brass &lt;Scruple&gt; &quot;Medallion&quot;');
-      expect(listingHtml).toContain('4.5 ℈');
+      expect(listingHtml).toContain(
+        '<title>Brass &lt;Scruple&gt; "Medallion" — Scruple Marketplace</title>',
+      );
+      expect(listingHtml).toContain(
+        'property="og:title" content="Brass &lt;Scruple&gt; &quot;Medallion&quot; — Scruple Marketplace"',
+      );
+      expect(listingHtml).toContain('4.5 XSL');
       expect(listingHtml).toContain('https://marketplace.scruple.money/media/plate777.png');
       expect(listingHtml).toContain('property="og:type" content="product"');
+      expect(listingHtml).toContain('name="robots" content="index, follow"');
       expect(listingHtml).not.toContain('content="Old"');
 
       const merchantHtml = injectDynamicOgMeta(
@@ -461,6 +467,7 @@ describe('createMarketplaceServer full HTTP + Relay + Blossom + SPA integration'
     expect(cfg.blossomUrl).toBe('/media');
     expect(cfg.scrupleNetwork).toBe('mainnet');
     expect(cfg.defaultEcashMints).toEqual([...DEFAULT_MAINNET_ECASH_MINTS]);
+    expect(cfg.categories.length).toBe(30);
     expect(cfg.categories.length).toBe(MARKETPLACE_CATEGORIES.length);
     expect(cfg.devMode).toBe(true);
     expect(cfg.requireNip70).toBe(false);
@@ -534,7 +541,7 @@ describe('createMarketplaceServer full HTTP + Relay + Blossom + SPA integration'
         listingType: 'service',
         category: 'code-review-audit',
         priceGrains: 2_500_000_000,
-        acceptedRails: ['xsl-l1', 'xsl-ecash'],
+        acceptedRails: ['xsl-ecash'],
       }),
       merchantSk,
     ) as unknown as NostrEvent;
@@ -586,7 +593,8 @@ describe('createMarketplaceServer full HTTP + Relay + Blossom + SPA integration'
     const ogRes = await fetch(`${server.httpUrl}/listing/${merchantPk}/ws-test-audit`);
     expect(ogRes.status).toBe(200);
     const ogHtml = await ogRes.text();
-    expect(ogHtml).toContain('Live Relay Security Audit · 25 ℈ — Scruple Marketplace');
+    expect(ogHtml).toContain('<title>Live Relay Security Audit — Scruple Marketplace</title>');
+    expect(ogHtml).toContain('25 XSL');
     expect(ogHtml).toContain('Published live through the unified server WebSocket relay');
 
     // Verify /api/health reports activeListings === 1 after approval
@@ -722,7 +730,36 @@ describe('createMarketplaceServer full HTTP + Relay + Blossom + SPA integration'
     expect(randomxEvents.length).toBe(1);
     const parsedListing = parseListingEvent(randomxEvents[0]!);
     expect(parsedListing?.slug).toBe('randomx-mining-rig-frame');
+    expect(parsedListing?.acceptedRails).toEqual(['xsl-ecash']);
     expect(parsedListing?.images[0]).toMatch(/^\/media\/[0-9a-f]{64}\.png$/);
+
+    // Verify all 12 approved seeded listings are eCash-only and span 12 distinct categories
+    const allSeededListings = await new Promise<NostrEvent[]>((resolveReq, rejectReq) => {
+      const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
+      const events: NostrEvent[] = [];
+      ws.on('error', rejectReq);
+      ws.on('open', () => {
+        ws.send(JSON.stringify(['REQ', 'all-listings', { kinds: [NOSTR_KINDS.LISTING] }]));
+      });
+      ws.on('message', (raw) => {
+        const msg = JSON.parse(raw.toString('utf8')) as unknown[];
+        if (msg[0] === 'EVENT' && msg[1] === 'all-listings') {
+          events.push(msg[2] as NostrEvent);
+        } else if (msg[0] === 'EOSE' && msg[1] === 'all-listings') {
+          ws.close();
+          resolveReq(events);
+        }
+      });
+    });
+    expect(allSeededListings.length).toBe(12);
+    const seededCategories = new Set<string>();
+    for (const ev of allSeededListings) {
+      const parsed = parseListingEvent(ev)!;
+      expect(parsed.acceptedRails).toEqual(['xsl-ecash']);
+      expect(parsed.xslAddress).toBeNull();
+      seededCategories.add(parsed.category);
+    }
+    expect(seededCategories.size).toBe(12);
 
     // Seeded Blossom PNG served live over HTTP /media/<sha256>.png
     const imgRes = await fetch(`${server.httpUrl}${parsedListing!.images[0]}`);

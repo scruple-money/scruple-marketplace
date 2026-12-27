@@ -79,7 +79,7 @@ describe('NIP-59 / NIP-17 wrap & unwrap engine (DMs + private order steps)', () 
       unitPriceGrains: 50_000_000,
       shippingGrains: 5_000_000,
       totalGrains: 105_000_000,
-      rail: 'xsl-l1',
+      rail: 'xsl-ecash',
       shippingZoneId: 'eu',
       shippingZoneName: 'Europe Tracked',
       shippingAddress: {
@@ -102,8 +102,8 @@ describe('NIP-59 / NIP-17 wrap & unwrap engine (DMs + private order steps)', () 
     const acceptedPayload: OrderStepPayload = {
       type: 'order_accepted',
       orderId: 'ord-test-001',
-      rail: 'xsl-l1',
-      paymentAddress: `xsl1:${'ab'.repeat(32)}`,
+      rail: 'xsl-ecash',
+      ecashMintUrl: 'https://scruple.grownostr.org',
       estimatedFulfillment: 'Ships within 48 hours',
     };
 
@@ -129,7 +129,7 @@ describe('NIP-59 / NIP-17 wrap & unwrap engine (DMs + private order steps)', () 
       expect(derived?.merchantPubkey).toBe(merchantPk);
       expect(derived?.totalGrains).toBe(105_000_000);
       expect(derived?.shippingAddress?.recipientName).toBe('Ada Lovelace');
-      expect(derived?.merchantPaymentAddress).toBe(`xsl1:${'ab'.repeat(32)}`);
+      expect(derived?.merchantEcashMintUrl).toBe('https://scruple.grownostr.org');
     }
   });
 
