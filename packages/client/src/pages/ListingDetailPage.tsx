@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   formatPriceXsl,
   getCategoryBySlug,
+  normalizeMintUrl,
   normalizePubkey,
   SCRUPLE_SYMBOL,
   truncateNpub,
@@ -18,7 +19,7 @@ import { ReviewSection } from '../components/ReviewSection';
 import { ScrupleAmount } from '../components/ScrupleAmount';
 import { StarRating } from '../components/StarRating';
 import { StatusBadge } from '../components/StatusBadge';
-import { formatExactTimestamp, formatRelativeTime } from '../lib/format';
+import { formatExactTimestamp, formatRelativeTime, truncateMiddle } from '../lib/format';
 import { getDisplayName } from '../lib/profile-pool';
 import { browsePath, listingPath, merchantPath, messagesPath, sellPath } from '../lib/routes';
 import {
@@ -29,6 +30,7 @@ import {
 } from '../lib/seo';
 import { useAuth } from '../state/AuthContext';
 import { useMarketplace } from '../state/MarketplaceContext';
+import { useResolvedMints } from '../state/useMintInfo';
 import { useProfile } from '../state/useProfile';
 
 const TYPE_DISPLAY: Record<ListingType, string> = {
@@ -83,6 +85,17 @@ export const ListingDetailPage: React.FC<{
   const listing = getListing(normPubkey, slug);
   const merchantProfile = useProfile(normPubkey);
   const stall = getStall(normPubkey, listing?.stallId ?? undefined);
+
+  const effectiveMints = useMemo(
+    () =>
+      listing
+        ? listing.ecashMints.length > 0
+          ? listing.ecashMints
+          : (stall?.ecashMints ?? [])
+        : [],
+    [listing, stall?.ecashMints],
+  );
+  const { resolvedMints } = useResolvedMints(effectiveMints);
 
   const [activeImageIdx, setActiveImageIdx] = useState(0);
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
@@ -189,8 +202,6 @@ export const ListingDetailPage: React.FC<{
   const isOwnListing = Boolean(viewerPubkey && viewerPubkey === listing.pubkey);
   const stamp = resolveStamp(listing);
 
-  const effectiveMints =
-    listing.ecashMints.length > 0 ? listing.ecashMints : stall?.ecashMints ?? [];
   const activeImageUrl = listing.images[activeImageIdx] ?? null;
   const showActiveImg = Boolean(activeImageUrl && !failedImages.has(activeImageUrl));
 
@@ -443,19 +454,38 @@ export const ListingDetailPage: React.FC<{
                   <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
                     ACCEPTED ECASH MINTS
                   </div>
-                  {effectiveMints.map((mint) => (
-                    <div
-                      key={mint}
-                      className="mono"
-                      style={{
-                        fontSize: '0.7rem',
-                        color: 'var(--ink-2)',
-                        wordBreak: 'break-all',
-                      }}
-                    >
-                      {mint}
-                    </div>
-                  ))}
+                  {effectiveMints.map((mint) => {
+                    const info = resolvedMints.get(normalizeMintUrl(mint));
+                    const isFed =
+                      info?.reachable &&
+                      info.federationId &&
+                      info.federationIdVerified &&
+                      info.guardians.length > 1;
+                    return (
+                      <div key={mint} style={{ marginBottom: isFed ? '0.25rem' : 0 }}>
+                        <div
+                          className="mono"
+                          style={{
+                            fontSize: '0.7rem',
+                            color: 'var(--ink-2)',
+                            wordBreak: 'break-all',
+                          }}
+                        >
+                          {mint}
+                        </div>
+                        {isFed && info.federationId && (
+                          <div
+                            className="mono-micro muted"
+                            style={{ fontSize: '0.64rem', marginTop: '0.1rem' }}
+                            title={`Federation ID: ${info.federationId}\nGuardians: ${info.guardianUrls.join(', ')}`}
+                          >
+                            {info.threshold}-of-{info.guardiansTotal} federation · ID{' '}
+                            {truncateMiddle(info.federationId, 10, 6)} · any guardian accepted
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
 

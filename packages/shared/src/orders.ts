@@ -218,6 +218,7 @@ export interface DerivedOrder {
   buyerNote: string | null;
   merchantPaymentAddress: string | null;
   merchantEcashMintUrl: string | null;
+  merchantEcashMints: string[];
   estimatedFulfillment: string | null;
   paymentTxid: string | null;
   paymentEcashToken: string | null;
@@ -840,6 +841,7 @@ export function reduceOrderTimeline(
   let rail: ScrupleRail = init.rail;
   let merchantPaymentAddress: string | null = null;
   let merchantEcashMintUrl: string | null = null;
+  let merchantEcashMints: string[] = [];
   let estimatedFulfillment: string | null = null;
   let paymentTxid: string | null = null;
   let paymentEcashToken: string | null = null;
@@ -898,9 +900,16 @@ export function reduceOrderTimeline(
           status = 'accepted';
           if (payload.rail) rail = payload.rail;
           if (payload.paymentAddress) merchantPaymentAddress = payload.paymentAddress;
-          if (payload.ecashMintUrl) merchantEcashMintUrl = payload.ecashMintUrl;
-          else if (payload.ecashMints && payload.ecashMints.length > 0) {
-            merchantEcashMintUrl = payload.ecashMints[0]!;
+          const acceptedMints: string[] = [];
+          if (payload.ecashMintUrl) acceptedMints.push(payload.ecashMintUrl);
+          if (payload.ecashMints) {
+            for (const m of payload.ecashMints) {
+              if (!acceptedMints.includes(m)) acceptedMints.push(m);
+            }
+          }
+          if (acceptedMints.length > 0) {
+            merchantEcashMintUrl = acceptedMints[0]!;
+            merchantEcashMints = acceptedMints;
           }
           if (payload.estimatedFulfillment) estimatedFulfillment = payload.estimatedFulfillment;
           accepted = true;
@@ -1021,6 +1030,7 @@ export function reduceOrderTimeline(
     buyerNote: init.buyerNote ?? null,
     merchantPaymentAddress,
     merchantEcashMintUrl,
+    merchantEcashMints,
     estimatedFulfillment,
     paymentTxid,
     paymentEcashToken,

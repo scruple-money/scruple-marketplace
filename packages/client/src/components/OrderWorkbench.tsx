@@ -2,17 +2,20 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildScrupleCashReceiveCommand,
   buildScrupleCashSendCommand,
+  evaluateTokenMintMatch,
   extractScashToken,
   formatGrainsWithXsl,
   formatPriceXsl,
   isValidMediaUrl,
   isValidMintUrl,
+  normalizeMintUrl,
   SCRUPLE_SYMBOL,
   summarizeScashToken,
   truncateNpub,
   validateBearerScashToken,
   type DerivedOrder,
   type ListingType,
+  type MintInfoResponse,
   type OrderStatus,
   type OrderTimelineEntry,
 } from '@scruple-marketplace/shared';
@@ -27,6 +30,7 @@ import { getDisplayName } from '../lib/profile-pool';
 import { listingPath, merchantPath, messagesPath } from '../lib/routes';
 import { useAuth } from '../state/AuthContext';
 import { useMarketplace } from '../state/MarketplaceContext';
+import { useResolvedMints } from '../state/useMintInfo';
 import { useProfile } from '../state/useProfile';
 import { Avatar } from './Avatar';
 import { ContentRenderer } from './ContentRenderer';
@@ -75,8 +79,15 @@ const STAGE_INDEX: Record<OrderStatus, number> = {
 
 const FALLBACK_DEFAULT_MINT = 'https://scruple.grownostr.org';
 
-function normalizeMintUrl(url: string): string {
-  return url.trim().replace(/\/+$/, '').toLowerCase();
+function formatMintHost(url: string): string {
+  try {
+    const parsed = new URL(url);
+    return parsed.pathname && parsed.pathname !== '/'
+      ? `${parsed.host}${parsed.pathname.replace(/\/+$/, '')}`
+      : parsed.host;
+  } catch {
+    return url;
+  }
 }
 
 function stepTypeLabel(type: OrderTimelineEntry['payload']['type']): string {
@@ -144,9 +155,10 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
-  // Candidate accepted eCash mints (order -> listing -> stall -> config -> fallback)
-  const candidateMints = useMemo(() => {
+  // Quick-pick mint suggestions for the seller acceptance form (order -> listing -> stall -> config -> fallback)
+  const suggestedMints = useMemo(() => {
     const raw = [
+      ...(order.merchantEcashMints ?? []),
       ...(order.merchantEcashMintUrl ? [order.merchantEcashMintUrl] : []),
       ...(listing?.ecashMints ?? []),
       ...(merchantStall?.ecashMints ?? []),
@@ -157,20 +169,55 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     const out: string[] = [];
     for (const url of raw) {
       const clean = url.trim().replace(/\/+$/, '');
-      if (clean && !seen.has(clean.toLowerCase())) {
-        seen.add(clean.toLowerCase());
+      const norm = normalizeMintUrl(clean);
+      if (clean && norm && !seen.has(norm)) {
+        seen.add(norm);
         out.push(clean);
       }
     }
     return out;
   }, [
+    order.merchantEcashMints,
     order.merchantEcashMintUrl,
     listing?.ecashMints,
     merchantStall?.ecashMints,
     config.defaultEcashMints,
   ]);
 
-  const [acceptMintUrl, setAcceptMintUrl] = useState(candidateMints[0] ?? FALLBACK_DEFAULT_MINT);
+  // Authoritative accepted mints for this order (order override > listing > stall > default)
+  const acceptedMints = useMemo(() => {
+    const source =
+      order.merchantEcashMints && order.merchantEcashMints.length > 0
+        ? order.merchantEcashMints
+        : order.merchantEcashMintUrl
+          ? [order.merchantEcashMintUrl]
+          : listing?.ecashMints?.length
+            ? listing.ecashMints
+            : merchantStall?.ecashMints?.length
+              ? merchantStall.ecashMints
+              : config.defaultEcashMints?.length
+                ? config.defaultEcashMints
+                : [FALLBACK_DEFAULT_MINT];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const url of source) {
+      const clean = url.trim().replace(/\/+$/, '');
+      const norm = normalizeMintUrl(clean);
+      if (clean && norm && !seen.has(norm)) {
+        seen.add(norm);
+        out.push(clean);
+      }
+    }
+    return out;
+  }, [
+    order.merchantEcashMints,
+    order.merchantEcashMintUrl,
+    listing?.ecashMints,
+    merchantStall?.ecashMints,
+    config.defaultEcashMints,
+  ]);
+
+  const [acceptMintUrl, setAcceptMintUrl] = useState(suggestedMints[0] ?? FALLBACK_DEFAULT_MINT);
   const [acceptEta, setAcceptEta] = useState(listing?.turnaround ?? '');
   const acceptTouchedRef = useRef({ mint: false, eta: false });
   const [acceptNote, setAcceptNote] = useState('');
@@ -201,11 +248,48 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   // Private Order Note composer state
   const [noteText, setNoteText] = useState('');
 
+  // Resolve SIP-0002 federation_id & guardian lists for the accepted mints via `/api/mint/info`
+  const mintsToResolve = useMemo(() => {
+    const urls = [...acceptedMints];
+    if (
+      order.status === 'requested' &&
+      order.viewerRole === 'merchant' &&
+      isValidMintUrl(acceptMintUrl.trim())
+    ) {
+      urls.push(acceptMintUrl.trim());
+    }
+    return urls;
+  }, [acceptedMints, order.status, order.viewerRole, acceptMintUrl]);
+
+  const { resolvedMints } = useResolvedMints(mintsToResolve);
+
+  const acceptedFederations = useMemo(() => {
+    const seen = new Set<string>();
+    const out: MintInfoResponse[] = [];
+    for (const url of acceptedMints) {
+      const info = resolvedMints.get(normalizeMintUrl(url));
+      if (info?.reachable && info.federationId && info.federationIdVerified) {
+        if (!seen.has(info.federationId)) {
+          seen.add(info.federationId);
+          out.push(info);
+        }
+      }
+    }
+    return out;
+  }, [acceptedMints, resolvedMints]);
+
+  const acceptMintInfo = useMemo(() => {
+    const norm = normalizeMintUrl(acceptMintUrl);
+    if (!norm) return null;
+    const info = resolvedMints.get(norm);
+    return info?.reachable && info.federationId && info.federationIdVerified ? info : null;
+  }, [acceptMintUrl, resolvedMints]);
+
   // Reset form states only when switching to a different order
   useEffect(() => {
     setActionError(null);
     setBusyAction(null);
-    setAcceptMintUrl(candidateMints[0] ?? FALLBACK_DEFAULT_MINT);
+    setAcceptMintUrl(suggestedMints[0] ?? FALLBACK_DEFAULT_MINT);
     setAcceptEta(listing?.turnaround ?? '');
     acceptTouchedRef.current = { mint: false, eta: false };
     setAcceptNote('');
@@ -228,10 +312,10 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
 
   // Backfill default mint URL / turnaround only if user has not edited them yet
   useEffect(() => {
-    if (!acceptTouchedRef.current.mint && !acceptMintUrl && candidateMints.length > 0) {
-      setAcceptMintUrl(candidateMints[0]);
+    if (!acceptTouchedRef.current.mint && !acceptMintUrl && suggestedMints.length > 0) {
+      setAcceptMintUrl(suggestedMints[0]);
     }
-  }, [acceptMintUrl, candidateMints]);
+  }, [acceptMintUrl, suggestedMints]);
 
   useEffect(() => {
     if (!acceptTouchedRef.current.eta && !acceptEta && listing?.turnaround) {
@@ -245,7 +329,8 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     onNavigate(path);
   };
 
-  // Real-time local eCash token inspection for buyer paste box (100% client-side, zero server transmission)
+  // Real-time local eCash token inspection for buyer paste box (token stays 100% client-side;
+  // mint federation matching compares token.fedId against verified `/api/mint/info` federation IDs)
   const ecashInspection = useMemo(() => {
     const raw = ecashTokenInput.trim();
     if (!raw) return null;
@@ -270,19 +355,16 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
         error: 'Unable to read this eCash token.',
       };
     }
-    const acceptedSet = new Set(candidateMints.map(normalizeMintUrl));
-    const tokenGatewayNorm = normalizeMintUrl(summary.gatewayUrl);
-    const mintAccepted =
-      acceptedSet.size === 0 || (tokenGatewayNorm.length > 0 && acceptedSet.has(tokenGatewayNorm));
+    const mintMatch = evaluateTokenMintMatch(summary, acceptedMints, resolvedMints);
     const amountShortfall = Math.max(0, order.totalGrains - summary.totalAmountGrains);
     return {
       valid: true as const,
       extracted,
       summary,
-      mintAccepted,
+      mintMatch,
       amountShortfall,
     };
-  }, [ecashTokenInput, candidateMints, order.totalGrains]);
+  }, [ecashTokenInput, acceptedMints, resolvedMints, order.totalGrains]);
 
   // Decoded summary for an already-submitted eCash payment
   const paidEcashSummary = useMemo(() => {
@@ -290,12 +372,10 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     return order.paymentEcashSummary ?? summarizeScashToken(order.paymentEcashToken);
   }, [order.paymentEcashToken, order.paymentEcashSummary]);
 
-  const paidEcashMintAccepted = useMemo(() => {
-    if (!paidEcashSummary) return true;
-    const acceptedSet = new Set(candidateMints.map(normalizeMintUrl));
-    if (acceptedSet.size === 0) return true;
-    return acceptedSet.has(normalizeMintUrl(paidEcashSummary.gatewayUrl));
-  }, [paidEcashSummary, candidateMints]);
+  const paidEcashMintMatch = useMemo(() => {
+    if (!paidEcashSummary) return null;
+    return evaluateTokenMintMatch(paidEcashSummary, acceptedMints, resolvedMints);
+  }, [paidEcashSummary, acceptedMints, resolvedMints]);
 
   // Verified order proof & existing review check
   const myReceiptPublished = hasPublishedReceipt(order.orderId, pubkey ?? undefined);
@@ -489,13 +569,14 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     try {
       return buildScrupleCashSendCommand({
         amountGrains: order.totalGrains,
+        fedId: acceptedFederations[0]?.federationId ?? undefined,
         network: config.scrupleNetwork,
         memo: order.orderId,
       });
     } catch {
       return '';
     }
-  }, [order.totalGrains, order.orderId, config.scrupleNetwork]);
+  }, [order.totalGrains, order.orderId, config.scrupleNetwork, acceptedFederations]);
 
   const merchantEcashReceiveCmd = useMemo(() => {
     if (!order.paymentEcashToken) return '';
@@ -879,9 +960,9 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                   disabled={busyAction !== null}
                   required
                 />
-                {candidateMints.length > 0 && (
+                {suggestedMints.length > 0 && (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.45rem' }}>
-                    {candidateMints.map((mint) => (
+                    {suggestedMints.map((mint) => (
                       <button
                         key={mint}
                         type="button"
@@ -895,6 +976,15 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                         {mint}
                       </button>
                     ))}
+                  </div>
+                )}
+                {acceptMintInfo?.federationId && (
+                  <div className="field-hint" style={{ color: 'var(--olive)' }}>
+                    {acceptMintInfo.threshold &&
+                    acceptMintInfo.guardiansTotal &&
+                    acceptMintInfo.guardiansTotal > 1
+                      ? `Verified ${acceptMintInfo.threshold}-of-${acceptMintInfo.guardiansTotal} federation (${truncateMiddle(acceptMintInfo.federationId, 12, 8)}) — payments from any of its ${acceptMintInfo.guardiansTotal} guardian URLs will be accepted.`
+                      : `Verified mint federation (${truncateMiddle(acceptMintInfo.federationId, 12, 8)}).`}
                   </div>
                 )}
                 {acceptMintUrl.trim() && !isValidMintUrl(acceptMintUrl.trim()) && (
@@ -1029,14 +1119,54 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 <dt>ACCEPTED ECASH MINT</dt>
                 <dd>
                   <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.2rem' }}>
-                    {candidateMints.map((m) => (
+                    {acceptedMints.map((m) => (
                       <code key={m} className="inline-code">
                         {m}
                       </code>
                     ))}
+                    {acceptedFederations.map((fed) =>
+                      fed.guardians.length > 1 ? (
+                        <span
+                          key={fed.federationId}
+                          className="mono-micro muted"
+                          style={{ textAlign: 'right', maxWidth: '34rem' }}
+                        >
+                          {fed.threshold}-of-{fed.guardiansTotal} federation · any guardian gateway
+                          accepted ({fed.guardianUrls.map(formatMintHost).join(', ')})
+                        </span>
+                      ) : null,
+                    )}
                   </span>
                 </dd>
               </div>
+              {acceptedFederations.length > 0 && (
+                <div className="ledger-row">
+                  <dt>FEDERATION ID</dt>
+                  <dd>
+                    <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.25rem' }}>
+                      {acceptedFederations.map((fed) => (
+                        <span
+                          key={fed.federationId}
+                          style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }}
+                        >
+                          <code className="inline-code" title={fed.federationId ?? undefined}>
+                            {truncateMiddle(fed.federationId!, 16, 12)}
+                          </code>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-subtle"
+                            onClick={() =>
+                              void flashCopy(`fedId-${fed.federationId}`, fed.federationId!)
+                            }
+                          >
+                            {copiedKey === `fedId-${fed.federationId}` ? 'COPIED ✓' : 'COPY'}
+                          </button>
+                        </span>
+                      ))}
+                    </span>
+                  </dd>
+                </div>
+              )}
             </dl>
 
             {buyerEcashSendCmd && (
@@ -1114,7 +1244,18 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                         <span className="mono-label">ECASH TOKEN CHECK</span>
                         <div style={{ display: 'flex', gap: '0.35rem', flexWrap: 'wrap' }}>
                           <span className="badge badge-olive">VALID ECASH TOKEN ✓</span>
-                          <span className="badge badge-olive">READY TO SEND ✓</span>
+                          {ecashInspection.mintMatch.status === 'checking' ? (
+                            <span className="badge badge-neutral">CHECKING MINT…</span>
+                          ) : ecashInspection.mintMatch.status === 'accepted' &&
+                            ecashInspection.mintMatch.matchedFederation ? (
+                            <span className="badge badge-olive">
+                              {ecashInspection.mintMatch.matchKind === 'federation_guardian'
+                                ? 'SAME FEDERATION ✓'
+                                : 'FEDERATION MATCH ✓'}
+                            </span>
+                          ) : (
+                            <span className="badge badge-olive">READY TO SEND ✓</span>
+                          )}
                         </div>
                       </div>
 
@@ -1138,9 +1279,26 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                         <div className="ledger-row">
                           <dt>MINT URL</dt>
                           <dd>
-                            <code className="inline-code">
-                              {ecashInspection.summary.gatewayUrl || '(none)'}
-                            </code>
+                            <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.15rem' }}>
+                              <code className="inline-code">
+                                {ecashInspection.summary.gatewayUrl || '(none)'}
+                              </code>
+                              {ecashInspection.mintMatch.status === 'accepted' &&
+                                ecashInspection.mintMatch.matchKind === 'federation_guardian' &&
+                                ecashInspection.mintMatch.matchedFederation && (
+                                  <span className="mono-micro" style={{ color: 'var(--olive)' }}>
+                                    Same{' '}
+                                    {ecashInspection.mintMatch.matchedFederation.threshold &&
+                                    ecashInspection.mintMatch.matchedFederation.guardiansTotal
+                                      ? `${ecashInspection.mintMatch.matchedFederation.threshold}-of-${ecashInspection.mintMatch.matchedFederation.guardiansTotal} `
+                                      : ''}
+                                    federation
+                                    {ecashInspection.mintMatch.matchedGuardian
+                                      ? ` · guardian "${ecashInspection.mintMatch.matchedGuardian.name}"`
+                                      : ''}
+                                  </span>
+                                )}
+                            </span>
                           </dd>
                         </div>
                         <div className="ledger-row">
@@ -1165,12 +1323,52 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                         </div>
                       )}
 
-                      {!ecashInspection.mintAccepted && (
+                      {ecashInspection.mintMatch.status === 'mismatch' && (
                         <div className="callout callout-gold" role="alert">
-                          <strong>UNRECOGNIZED MINT:</strong> Mint URL{' '}
-                          <code className="inline-code">{ecashInspection.summary.gatewayUrl}</code>{' '}
-                          is not in the seller&apos;s accepted mint list. Confirm with the seller
-                          before sending.
+                          <strong>UNRECOGNIZED MINT:</strong> Token federation ID{' '}
+                          <code className="inline-code">
+                            {truncateMiddle(ecashInspection.summary.fedId, 14, 10)}
+                          </code>
+                          {ecashInspection.summary.gatewayUrl ? (
+                            <>
+                              {' '}
+                              (
+                              <code className="inline-code">
+                                {ecashInspection.summary.gatewayUrl}
+                              </code>
+                              )
+                            </>
+                          ) : null}{' '}
+                          does not match the seller&apos;s accepted federation
+                          {ecashInspection.mintMatch.expectedFederations.length === 1 &&
+                          ecashInspection.mintMatch.expectedFederations[0]?.federationId ? (
+                            <>
+                              {' '}
+                              (
+                              <code className="inline-code">
+                                {truncateMiddle(
+                                  ecashInspection.mintMatch.expectedFederations[0].federationId,
+                                  14,
+                                  10,
+                                )}
+                              </code>
+                              )
+                            </>
+                          ) : null}
+                          . Confirm with the seller before sending.
+                        </div>
+                      )}
+
+                      {ecashInspection.mintMatch.status === 'unverified' && (
+                        <div className="callout callout-gold" role="alert">
+                          <strong>MINT UNVERIFIED:</strong> Could not reach the seller&apos;s mint
+                          to verify whether{' '}
+                          <code className="inline-code">
+                            {ecashInspection.summary.gatewayUrl ||
+                              truncateMiddle(ecashInspection.summary.fedId, 14, 10)}
+                          </code>{' '}
+                          belongs to the same federation. Confirm the Mint ID with the seller before
+                          sending.
                         </div>
                       )}
                     </>
@@ -1201,7 +1399,9 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 {busyAction === 'send_payment'
                   ? 'SENDING ECASH TOKEN…'
                   : ecashInspection?.valid &&
-                      (ecashInspection.amountShortfall > 0 || !ecashInspection.mintAccepted)
+                      (ecashInspection.amountShortfall > 0 ||
+                        ecashInspection.mintMatch.status === 'mismatch' ||
+                        ecashInspection.mintMatch.status === 'unverified')
                     ? 'SEND ENCRYPTED ECASH TOKEN ANYWAY →'
                     : 'SEND ENCRYPTED ECASH TOKEN →'}
               </button>
@@ -1309,9 +1509,26 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                           <div className="ledger-row">
                             <dt>MINT URL</dt>
                             <dd>
-                              <code className="inline-code">
-                                {paidEcashSummary.gatewayUrl || '(none)'}
-                              </code>
+                              <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '0.15rem' }}>
+                                <code className="inline-code">
+                                  {paidEcashSummary.gatewayUrl || '(none)'}
+                                </code>
+                                {paidEcashMintMatch?.status === 'accepted' &&
+                                  paidEcashMintMatch.matchKind === 'federation_guardian' &&
+                                  paidEcashMintMatch.matchedFederation && (
+                                    <span className="mono-micro" style={{ color: 'var(--olive)' }}>
+                                      Same{' '}
+                                      {paidEcashMintMatch.matchedFederation.threshold &&
+                                      paidEcashMintMatch.matchedFederation.guardiansTotal
+                                        ? `${paidEcashMintMatch.matchedFederation.threshold}-of-${paidEcashMintMatch.matchedFederation.guardiansTotal} `
+                                        : ''}
+                                      federation
+                                      {paidEcashMintMatch.matchedGuardian
+                                        ? ` · guardian "${paidEcashMintMatch.matchedGuardian.name}"`
+                                        : ''}
+                                    </span>
+                                  )}
+                              </span>
                             </dd>
                           </div>
                           <div className="ledger-row">
@@ -1338,9 +1555,17 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                           </div>
                         )}
 
-                        {!paidEcashMintAccepted && (
+                        {paidEcashMintMatch?.status === 'mismatch' && (
                           <div className="callout callout-gold" role="alert" style={{ margin: 0 }}>
-                            Mint URL does not match the accepted mint configured for this order.
+                            Token federation ID does not match the accepted mint federation
+                            configured for this order.
+                          </div>
+                        )}
+
+                        {paidEcashMintMatch?.status === 'unverified' && (
+                          <div className="callout callout-gold" role="alert" style={{ margin: 0 }}>
+                            Could not verify whether this token&apos;s mint belongs to the accepted
+                            federation configured for this order.
                           </div>
                         )}
                       </>

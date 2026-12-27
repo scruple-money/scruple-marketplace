@@ -3,11 +3,14 @@ import {
   DEFAULT_MAINNET_ECASH_MINTS,
   DUST_FLOOR_GRAINS,
   GRAINS_PER_XSL,
+  SCASH_SQISIGN_PK_LEN,
   SCASH_TOKEN_PREFIX,
   buildScrupleCashReceiveCommand,
   buildScrupleCashSendCommand,
   buildScrupleUri,
+  computeFederationId,
   encodeScashToken,
+  evaluateTokenMintMatch,
   extractScashToken,
   formatAddressBech32m,
   formatAddressLegacy,
@@ -17,7 +20,9 @@ import {
   formatPriceXsl,
   isBelowL1DustFloor,
   isValidScrupleAddress,
+  normalizeMintUrl,
   normalizeScrupleAddress,
+  parseMintInfoPayload,
   parseScashToken,
   parseScrupleAddress,
   parseXslToGrains,
@@ -25,6 +30,7 @@ import {
   summarizeScashToken,
   validateBearerScashToken,
   validateScrupleAddress,
+  type MintInfoResponse,
 } from '../src/index.js';
 
 describe('Scruple BIP-350 Bech32m & Legacy Address Codec', () => {
@@ -248,5 +254,267 @@ describe('SIP-0002 Scruple eCash Codec & CLI Builders', () => {
     expect(recvCmd).toBe(
       `scruple-cash --network mainnet --wallet-dir './merchant wallet' receive ${token}`,
     );
+  });
+});
+
+describe('SIP-0002 Federation Identity & Multi-Guardian Mint Matching', () => {
+  function makeGuardian(id: number, name: string, url: string, byte: number) {
+    return {
+      guardian_id: id,
+      name,
+      url,
+      mldsa65_pk: byte.toString(16).padStart(2, '0').repeat(64),
+      cold_master_pk: ((byte + 1) & 0xff).toString(16).padStart(2, '0').repeat(SCASH_SQISIGN_PK_LEN),
+      hot_master_pk: ((byte + 2) & 0xff).toString(16).padStart(2, '0').repeat(SCASH_SQISIGN_PK_LEN),
+    };
+  }
+
+  const g1 = makeGuardian(1, 'satoshirouter', 'https://scruple.satoshirouter.com', 0x11);
+  const g2 = makeGuardian(2, 'grownostr', 'https://scruple.grownostr.org', 0x22);
+  const g3 = makeGuardian(3, 'nostrlobby', 'https://scruple.nostrlobby.com', 0x33);
+  const g4 = makeGuardian(4, 'scruple-eu', 'https://mint.scruple.eu', 0x44);
+  const g5 = makeGuardian(5, 'peekbtc', 'https://scruple.peekbtc.com', 0x55);
+
+  it('normalizes mint URLs consistently across casing, default ports, and trailing slashes', () => {
+    expect(normalizeMintUrl(' https://SCRUPLE.GrowNostr.org/ ')).toBe(
+      'https://scruple.grownostr.org',
+    );
+    expect(normalizeMintUrl('https://scruple.satoshirouter.com:443///')).toBe(
+      'https://scruple.satoshirouter.com',
+    );
+    expect(normalizeMintUrl('https://example.org/mint/')).toBe('https://example.org/mint');
+    expect(normalizeMintUrl('')).toBe('');
+  });
+
+  it('computes order-independent SIP-0002 federation_id and enforces quorum & key invariants', () => {
+    const toInput = (g: typeof g1) => ({
+      guardianId: g.guardian_id,
+      mldsa65Pk: g.mldsa65_pk,
+      coldMasterPk: g.cold_master_pk,
+      hotMasterPk: g.hot_master_pk,
+    });
+
+    const fedA = computeFederationId({
+      threshold: 4,
+      guardiansTotal: 5,
+      suiteId: 1,
+      guardians: [g1, g2, g3, g4, g5].map(toInput),
+    });
+    const fedB = computeFederationId({
+      threshold: 4,
+      guardiansTotal: 5,
+      suiteId: 1,
+      guardians: [g5, g3, g1, g4, g2].map(toInput),
+    });
+    expect(fedA).toMatch(/^[0-9a-f]{64}$/);
+    expect(fedA).toBe(fedB);
+
+    // Unsafe BFT quorum (3-of-5 fails 3M > 2N)
+    expect(() =>
+      computeFederationId({
+        threshold: 3,
+        guardiansTotal: 5,
+        suiteId: 1,
+        guardians: [g1, g2, g3, g4, g5].map(toInput),
+      }),
+    ).toThrow(/3M > 2N/i);
+
+    // Duplicate mldsa65_pk rejected
+    expect(() =>
+      computeFederationId({
+        threshold: 3,
+        guardiansTotal: 3,
+        suiteId: 1,
+        guardians: [
+          toInput(g1),
+          { ...toInput(g2), mldsa65Pk: g1.mldsa65_pk },
+          toInput(g3),
+        ],
+      }),
+    ).toThrow(/duplicate/i);
+
+    // Wrong SQIsign PK length rejected
+    expect(() =>
+      computeFederationId({
+        threshold: 1,
+        guardiansTotal: 1,
+        suiteId: 1,
+        guardians: [{ ...toInput(g1), coldMasterPk: 'aa'.repeat(32) }],
+      }),
+    ).toThrow(/83 bytes/i);
+  });
+
+  it('parses and cryptographically verifies /v1/info payloads and rejects tampered federation_id', () => {
+    const fedId = computeFederationId({
+      threshold: 4,
+      guardiansTotal: 5,
+      suiteId: 1,
+      guardians: [g1, g2, g3, g4, g5].map((g) => ({
+        guardianId: g.guardian_id,
+        mldsa65Pk: g.mldsa65_pk,
+        coldMasterPk: g.cold_master_pk,
+        hotMasterPk: g.hot_master_pk,
+      })),
+    });
+
+    const validRaw = {
+      federation_id: fedId,
+      network: 'mainnet',
+      suite_id: 1,
+      status: 'ACTIVE',
+      migration_target_fed_id: null,
+      custody: {
+        mode: 'federated_xsl2_tiered',
+        threshold: 4,
+        guardians_total: 5,
+        guardians: [g5, g2, g1, g4, g3],
+      },
+    };
+
+    const parsed = parseMintInfoPayload(validRaw, 'https://scruple.grownostr.org/');
+    expect(parsed.ok).toBe(true);
+    if (parsed.ok) {
+      expect(parsed.info.url).toBe('https://scruple.grownostr.org');
+      expect(parsed.info.federationId).toBe(fedId);
+      expect(parsed.info.federationIdVerified).toBe(true);
+      expect(parsed.info.threshold).toBe(4);
+      expect(parsed.info.guardiansTotal).toBe(5);
+      expect(parsed.info.guardians.map((g) => g.guardianId)).toEqual([1, 2, 3, 4, 5]);
+      expect(parsed.info.guardianUrls).toContain('https://scruple.satoshirouter.com');
+      expect(parsed.info.guardianUrls).toContain('https://scruple.grownostr.org');
+    }
+
+    const tampered = parseMintInfoPayload(
+      { ...validRaw, federation_id: '00'.repeat(32) },
+      'https://scruple.grownostr.org',
+    );
+    expect(tampered.ok).toBe(false);
+  });
+
+  it('matches tokens by verified federation_id across all guardians and catches spoofed URLs', () => {
+    const fedId = computeFederationId({
+      threshold: 4,
+      guardiansTotal: 5,
+      suiteId: 1,
+      guardians: [g1, g2, g3, g4, g5].map((g) => ({
+        guardianId: g.guardian_id,
+        mldsa65Pk: g.mldsa65_pk,
+        coldMasterPk: g.cold_master_pk,
+        hotMasterPk: g.hot_master_pk,
+      })),
+    });
+    const otherFedId = 'de'.repeat(32);
+
+    const parsed = parseMintInfoPayload(
+      {
+        federation_id: fedId,
+        network: 'mainnet',
+        suite_id: 1,
+        status: 'ACTIVE',
+        custody: {
+          mode: 'federated_xsl2_tiered',
+          threshold: 4,
+          guardians_total: 5,
+          guardians: [g1, g2, g3, g4, g5],
+        },
+      },
+      'https://scruple.grownostr.org',
+    );
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    const resolved = new Map<string, MintInfoResponse>([
+      ['https://scruple.grownostr.org', parsed.info],
+    ]);
+
+    // 1. Different guardian of the SAME 4-of-5 federation (satoshirouter vs grownostr) -> ACCEPTED!
+    const peerMatch = evaluateTokenMintMatch(
+      { fedId, gatewayUrl: 'https://scruple.satoshirouter.com' },
+      ['https://scruple.grownostr.org'],
+      resolved,
+    );
+    expect(peerMatch.status).toBe('accepted');
+    expect(peerMatch.matchKind).toBe('federation_guardian');
+    expect(peerMatch.matchedGuardian?.name).toBe('satoshirouter');
+
+    // 2. Exact URL + matching federation_id -> ACCEPTED ('exact')
+    const exactMatch = evaluateTokenMintMatch(
+      { fedId, gatewayUrl: 'https://scruple.grownostr.org/' },
+      ['https://scruple.grownostr.org'],
+      resolved,
+    );
+    expect(exactMatch.status).toBe('accepted');
+    expect(exactMatch.matchKind).toBe('exact');
+
+    // 3. Matching federation_id with rotated/empty gatewayUrl -> ACCEPTED ('federation_id')
+    const rotatedMatch = evaluateTokenMintMatch(
+      { fedId, gatewayUrl: '' },
+      ['https://scruple.grownostr.org'],
+      resolved,
+    );
+    expect(rotatedMatch.status).toBe('accepted');
+    expect(rotatedMatch.matchKind).toBe('federation_id');
+
+    // 4. Different federation -> MISMATCH
+    const diffFed = evaluateTokenMintMatch(
+      { fedId: otherFedId, gatewayUrl: 'https://other-mint.example' },
+      ['https://scruple.grownostr.org'],
+      resolved,
+    );
+    expect(diffFed.status).toBe('mismatch');
+
+    // 5. Spoofed gatewayUrl claiming seller's URL but WRONG federation_id -> MISMATCH!
+    const spoofed = evaluateTokenMintMatch(
+      { fedId: otherFedId, gatewayUrl: 'https://scruple.grownostr.org' },
+      ['https://scruple.grownostr.org'],
+      resolved,
+    );
+    expect(spoofed.status).toBe('mismatch');
+
+    // 6. Pending lookup -> CHECKING
+    const checking = evaluateTokenMintMatch(
+      { fedId, gatewayUrl: 'https://scruple.satoshirouter.com' },
+      ['https://scruple.grownostr.org'],
+      new Map(),
+    );
+    expect(checking.status).toBe('checking');
+
+    // 7. Unreachable mint fallback: exact URL still allowed, unknown URL flagged as unverified
+    const unreachableMap = new Map<string, MintInfoResponse>([
+      [
+        'https://offline-mint.example',
+        {
+          url: 'https://offline-mint.example',
+          reachable: false,
+          federationId: null,
+          federationIdVerified: false,
+          network: null,
+          suiteId: null,
+          status: null,
+          migrationTargetFedId: null,
+          custodyMode: null,
+          threshold: null,
+          guardiansTotal: null,
+          guardians: [],
+          guardianUrls: [],
+          error: 'timeout',
+        },
+      ],
+    ]);
+
+    const offlineSameUrl = evaluateTokenMintMatch(
+      { fedId, gatewayUrl: 'https://offline-mint.example' },
+      ['https://offline-mint.example'],
+      unreachableMap,
+    );
+    expect(offlineSameUrl.status).toBe('accepted');
+    expect(offlineSameUrl.matchKind).toBe('url_fallback');
+
+    const offlineDiffUrl = evaluateTokenMintMatch(
+      { fedId, gatewayUrl: 'https://other-guardian.example' },
+      ['https://offline-mint.example'],
+      unreachableMap,
+    );
+    expect(offlineDiffUrl.status).toBe('unverified');
   });
 });

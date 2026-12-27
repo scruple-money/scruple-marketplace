@@ -18,6 +18,7 @@ import {
   type CreatedApiKeyDTO,
   type HealthResponse,
   type MerchantSubmissionDTO,
+  type MintInfoResponse,
   type ModerationAuditEntryDTO,
   type ModerationPolicy,
   type ModerationQueueItemDTO,
@@ -295,6 +296,19 @@ export async function fetchChainAddress(
     `/api/chain/address/${encodeURIComponent(clean)}`,
     { signal },
   );
+}
+
+export async function fetchMintInfo(
+  mintUrl: string,
+  signal?: AbortSignal,
+): Promise<MintInfoResponse> {
+  const clean = mintUrl.trim();
+  if (!clean) {
+    throw new ApiClientError(400, 'invalid_mint_url', 'eCash mint URL is required.');
+  }
+  return fetchJson<MintInfoResponse>(`/api/mint/info?url=${encodeURIComponent(clean)}`, {
+    signal,
+  });
 }
 
 // ---------------------------------------------------------------------------

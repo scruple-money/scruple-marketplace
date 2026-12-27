@@ -18,12 +18,18 @@ import {
   sendApiError,
   sendJson,
 } from './cors.js';
+import {
+  MintUrlRejectedError,
+  createMintResolver,
+  type MintResolver,
+} from './mint-resolver.js';
 
 export interface ApiRouterOptions {
   config: AppConfigResponse;
   /** Optional dynamic config getter (e.g. to reflect live moderationPolicy updates). */
   getConfig?: () => AppConfigResponse;
   chainVerifier: ChainVerifier;
+  mintResolver?: MintResolver;
   getRelayStats: () => {
     connectedClients: number;
     storedEvents: number;
@@ -124,14 +130,16 @@ export function createApiRouter(options: ApiRouterOptions): HttpHandler {
   const corsOrigin = options.corsOrigin?.trim() || '*';
   const version = options.version ?? '0.1.0';
   const startedAtMs = options.startedAtMs ?? Date.now();
+  const mintResolver = options.mintResolver ?? createMintResolver();
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<boolean> => {
-    let pathname: string;
+    let reqUrl: URL;
     try {
-      pathname = new URL(req.url ?? '/', 'http://localhost').pathname;
+      reqUrl = new URL(req.url ?? '/', 'http://localhost');
     } catch {
       return false;
     }
+    const { pathname } = reqUrl;
 
     if (pathname !== '/api' && !pathname.startsWith('/api/')) {
       return false;
@@ -283,6 +291,48 @@ export function createApiRouter(options: ApiRouterOptions): HttpHandler {
           err instanceof Error ? err.message : 'Upstream Scruple address verification failed.';
         const status = err instanceof ChainUpstreamError && err.statusCode >= 500 ? err.statusCode : 502;
         sendApiError(req, res, status, 'chain_upstream_error', message, corsOrigin);
+      }
+      return true;
+    }
+
+    // GET /api/mint/info?url=<encoded-mint-url>
+    if (pathname === '/api/mint/info') {
+      if (method !== 'GET' && method !== 'HEAD') {
+        sendApiError(
+          req,
+          res,
+          405,
+          'method_not_allowed',
+          'Only GET is allowed for /api/mint/info.',
+          corsOrigin,
+        );
+        return true;
+      }
+
+      const rawMintUrl = reqUrl.searchParams.get('url')?.trim() ?? '';
+      if (!rawMintUrl) {
+        sendApiError(
+          req,
+          res,
+          400,
+          'invalid_mint_url',
+          'Query parameter "url" is required.',
+          corsOrigin,
+        );
+        return true;
+      }
+
+      try {
+        const info = await mintResolver.resolveMintInfo(rawMintUrl);
+        sendJson(req, res, 200, info, corsOrigin, { method });
+      } catch (err) {
+        if (err instanceof MintUrlRejectedError) {
+          sendApiError(req, res, err.statusCode, err.code, err.message, corsOrigin);
+        } else {
+          const message =
+            err instanceof Error ? err.message : 'Failed to resolve eCash mint federation info.';
+          sendApiError(req, res, 502, 'mint_upstream_error', message, corsOrigin);
+        }
       }
       return true;
     }

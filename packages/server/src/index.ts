@@ -47,6 +47,11 @@ import {
   type ChainVerifierOptions,
 } from './chain-verifier.js';
 import { createMcpHandler, MCP_MOUNT_PATH } from './mcp-server.js';
+import {
+  createMintResolver,
+  type MintResolver,
+  type MintResolverOptions,
+} from './mint-resolver.js';
 import { ModerationService } from './moderation-service.js';
 import { injectDynamicOgMeta } from './og-meta.js';
 import { createSeoRouter } from './seo-routes.js';
@@ -113,6 +118,20 @@ export {
   createMcpHandler,
   type McpServerOptions,
 } from './mcp-server.js';
+export {
+  DEFAULT_MINT_CACHE_TTL_MS,
+  DEFAULT_MINT_MAX_CACHE_ENTRIES,
+  DEFAULT_MINT_MAX_RESPONSE_BYTES,
+  DEFAULT_MINT_NEGATIVE_CACHE_TTL_MS,
+  DEFAULT_MINT_STALE_GRACE_MS,
+  DEFAULT_MINT_TIMEOUT_MS,
+  MintUrlRejectedError,
+  ScrupleMintResolver,
+  createMintResolver,
+  isBlockedIpAddress,
+  type MintResolver,
+  type MintResolverOptions,
+} from './mint-resolver.js';
 export {
   ModerationService,
   ModerationValidationError,
@@ -418,6 +437,8 @@ export interface MarketplaceServerOptions {
   clientDistDir?: string;
   chainVerifier?: ChainVerifier;
   chainOptions?: ChainVerifierOptions;
+  mintResolver?: MintResolver;
+  mintOptions?: MintResolverOptions;
   relayOptions?: Partial<Omit<RelayModuleConfig, 'db' | 'relayPublicUrl'>>;
   blossomOptions?: Partial<Omit<BlossomModuleConfig, 'db'>>;
 }
@@ -428,6 +449,7 @@ export interface MarketplaceServerInstance {
   relay: RelayModule;
   blossom: BlossomModule;
   chainVerifier: ChainVerifier;
+  mintResolver: MintResolver;
   apiKeys: ApiKeyService;
   authSession: AuthSessionService;
   moderation: ModerationService;
@@ -550,6 +572,13 @@ export async function createMarketplaceServer(
       rpcCookieFile: env.SCRUPLE_COOKIE_FILE,
       rpcDataDir: env.SCRUPLE_DATA_DIR,
       ...options.chainOptions,
+    });
+
+  const mintResolver =
+    options.mintResolver ??
+    createMintResolver({
+      allowLoopback: nodeEnv !== 'production',
+      ...options.mintOptions,
     });
 
   const requireNip70 =
@@ -749,6 +778,7 @@ export async function createMarketplaceServer(
     config: baseAppConfig,
     getConfig: getLiveAppConfig,
     chainVerifier,
+    mintResolver,
     getRelayStats: () => relay.getStats(),
     getBlossomStats: () => blossom.getStats(),
     allowDevMockTx,
@@ -818,6 +848,7 @@ export async function createMarketplaceServer(
     relay,
     blossom,
     chainVerifier,
+    mintResolver,
     apiKeys,
     authSession,
     moderation,

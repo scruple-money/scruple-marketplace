@@ -97,3 +97,31 @@ export interface ChainAddressCheckResponse {
   txCount?: number;
   recentTxs?: ChainAddressRecentTxDTO[];
 }
+
+export interface MintGuardianInfoDTO {
+  guardianId: number;
+  name: string;
+  url: string;
+}
+
+/**
+ * Response for `GET /api/mint/info?url=<mintUrl>`.
+ * Read-only, cryptographically verified SIP-0002 federation metadata proxied from
+ * `<mintUrl>/v1/info` so browser clients can identify all guardians sharing a `federation_id`.
+ */
+export interface MintInfoResponse {
+  url: string;
+  reachable: boolean;
+  federationId: string | null;
+  federationIdVerified: boolean;
+  network: ScrupleNetwork | null;
+  suiteId: number | null;
+  status: 'ACTIVE' | 'MIGRATING' | null;
+  migrationTargetFedId: string | null;
+  custodyMode: string | null;
+  threshold: number | null;
+  guardiansTotal: number | null;
+  guardians: MintGuardianInfoDTO[];
+  guardianUrls: string[];
+  error?: string;
+}

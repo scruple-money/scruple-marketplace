@@ -1,5 +1,7 @@
 import { blake3 } from '@noble/hashes/blake3.js';
-import type { ScrupleNetwork } from './scruple-address.js';
+import type { MintGuardianInfoDTO, MintInfoResponse } from './api.js';
+import { isValidMintUrl } from './marketplace.js';
+import { isHex64, normalizeNetwork, type ScrupleNetwork } from './scruple-address.js';
 
 /** Portable SIP-0002 bearer token prefix (`scashA...`). */
 export const SCASH_TOKEN_PREFIX = 'scashA';
@@ -14,6 +16,7 @@ export const SCASH_MAX_SWAP_INPUTS = 4;
 export const SCASH_MAX_TREE_LEAVES = 1 << 28; // 2^28
 export const SCASH_MAX_NOTE_AMOUNT = (1n << 62n) - 1n; // 1 <= amount < 2^62
 export const SCASH_NOTE_FLAG_HAS_LOCK_DESCRIPTOR = 0x01;
+export const SCASH_SQISIGN_PK_LEN = 83;
 
 export const DEFAULT_MAINNET_ECASH_MINTS: readonly string[] = [
   'https://scruple.grownostr.org',
@@ -22,6 +25,7 @@ export const DEFAULT_MAINNET_ECASH_MINTS: readonly string[] = [
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder('utf-8', { fatal: true });
 
+const DOMAIN_FEDERATION = TEXT_ENCODER.encode('scruple-ecash-fed-v1');
 const DOMAIN_TOKEN = TEXT_ENCODER.encode('scruple-ecash-token-v1');
 const DOMAIN_NOTE_ID = TEXT_ENCODER.encode('scruple-ecash-noteid-v1');
 const DOMAIN_COMMITMENT = TEXT_ENCODER.encode('scruple-ecash-cm-v1');
@@ -631,4 +635,450 @@ export function buildScrupleCashReceiveCommand(options: {
   }
   parts.push('receive', shellQuote(cleanToken));
   return parts.join(' ');
+}
+
+// ---------------------------------------------------------------------------
+// SIP-0002 Federation Identity & Multi-Guardian Matching
+// ---------------------------------------------------------------------------
+
+/** Canonical normalization for SIP-0002 mint gateway URLs (lowercase origin, no trailing slash). */
+export function normalizeMintUrl(url: string): string {
+  const trimmed = url.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    const path = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin.toLowerCase()}${path}`;
+  } catch {
+    return trimmed.replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+export interface FederationGuardianDescriptorInput {
+  guardianId: number;
+  mldsa65Pk: string | Uint8Array;
+  coldMasterPk: string | Uint8Array;
+  hotMasterPk: string | Uint8Array;
+}
+
+export interface ComputeFederationIdInput {
+  threshold: number;
+  guardiansTotal: number;
+  suiteId: number;
+  guardians: readonly FederationGuardianDescriptorInput[];
+}
+
+function toBytes(value: string | Uint8Array, label: string): Uint8Array {
+  if (value instanceof Uint8Array) return value;
+  if (typeof value === 'string') {
+    const decoded = hexToBytes(value.trim());
+    if (decoded) return decoded;
+  }
+  throw new Error(`${label} must be valid hex or Uint8Array.`);
+}
+
+function compareBytesLex(a: Uint8Array, b: Uint8Array): number {
+  const len = Math.min(a.length, b.length);
+  for (let i = 0; i < len; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return a.length - b.length;
+}
+
+/**
+ * Compute the deterministic 32-byte SIP-0002 v1.1 §5.1 `federation_id`:
+ *
+ * ```text
+ * guardian_desc_i = u32_le(mldsa65_pk_i.len()) || mldsa65_pk_i
+ *                   || cold_master_pk_i (83 B) || hot_master_pk_i (83 B)
+ * // sorted strictly ascending by raw mldsa65_pk_i bytes
+ * federation_id = BLAKE3("scruple-ecash-fed-v1" || u8(M) || u8(N) || u8(suite_id) || sorted_descs)
+ * ```
+ *
+ * Mutable guardian `url` and `name` fields are excluded so all guardians in the same
+ * federation share one immutable cryptographic `federation_id`.
+ */
+export function computeFederationId(input: ComputeFederationIdInput): string {
+  const { threshold, guardiansTotal, suiteId, guardians } = input;
+  if (!Number.isInteger(threshold) || threshold < 1 || threshold > 255) {
+    throw new Error(`Invalid federation threshold: ${threshold}.`);
+  }
+  if (!Number.isInteger(guardiansTotal) || guardiansTotal < 1 || guardiansTotal > 255) {
+    throw new Error(`Invalid federation guardiansTotal: ${guardiansTotal}.`);
+  }
+  if (threshold > guardiansTotal || 3 * threshold <= 2 * guardiansTotal) {
+    throw new Error(
+      `Unsafe BFT quorum ${threshold}-of-${guardiansTotal} (SIP-0002 requires 3M > 2N).`,
+    );
+  }
+  if (!Number.isInteger(suiteId) || suiteId < 1 || suiteId > 255) {
+    throw new Error(`Invalid federation suiteId: ${suiteId}.`);
+  }
+  if (!Array.isArray(guardians) || guardians.length !== guardiansTotal) {
+    throw new Error(
+      `Guardian count ${Array.isArray(guardians) ? guardians.length : 0} does not match guardiansTotal ${guardiansTotal}.`,
+    );
+  }
+
+  const seenIds = new Set<number>();
+  const seenMldsaHex = new Set<string>();
+  const decoded: Array<{
+    guardianId: number;
+    mldsa65Pk: Uint8Array;
+    coldMasterPk: Uint8Array;
+    hotMasterPk: Uint8Array;
+  }> = [];
+
+  for (const g of guardians) {
+    if (!Number.isInteger(g.guardianId) || g.guardianId < 0 || g.guardianId > 255) {
+      throw new Error(`Invalid guardianId: ${String(g.guardianId)}.`);
+    }
+    if (seenIds.has(g.guardianId)) {
+      throw new Error(`Duplicate guardianId ${g.guardianId}.`);
+    }
+    seenIds.add(g.guardianId);
+
+    const mldsa65Pk = toBytes(g.mldsa65Pk, `guardian ${g.guardianId} mldsa65Pk`);
+    if (mldsa65Pk.length === 0) {
+      throw new Error(`Guardian ${g.guardianId} mldsa65Pk cannot be empty.`);
+    }
+    const mldsaKey = bytesToHex(mldsa65Pk);
+    if (seenMldsaHex.has(mldsaKey)) {
+      throw new Error('Duplicate guardian mldsa65Pk.');
+    }
+    seenMldsaHex.add(mldsaKey);
+
+    const coldMasterPk = toBytes(g.coldMasterPk, `guardian ${g.guardianId} coldMasterPk`);
+    if (coldMasterPk.length !== SCASH_SQISIGN_PK_LEN) {
+      throw new Error(
+        `Guardian ${g.guardianId} coldMasterPk must be ${SCASH_SQISIGN_PK_LEN} bytes (got ${coldMasterPk.length}).`,
+      );
+    }
+
+    const hotMasterPk = toBytes(g.hotMasterPk, `guardian ${g.guardianId} hotMasterPk`);
+    if (hotMasterPk.length !== SCASH_SQISIGN_PK_LEN) {
+      throw new Error(
+        `Guardian ${g.guardianId} hotMasterPk must be ${SCASH_SQISIGN_PK_LEN} bytes (got ${hotMasterPk.length}).`,
+      );
+    }
+
+    decoded.push({ guardianId: g.guardianId, mldsa65Pk, coldMasterPk, hotMasterPk });
+  }
+
+  decoded.sort((a, b) => compareBytesLex(a.mldsa65Pk, b.mldsa65Pk));
+
+  const chunks: Uint8Array[] = [
+    DOMAIN_FEDERATION,
+    new Uint8Array([threshold, guardiansTotal, suiteId]),
+  ];
+  for (const g of decoded) {
+    chunks.push(u32LeBytes(g.mldsa65Pk.length), g.mldsa65Pk, g.coldMasterPk, g.hotMasterPk);
+  }
+
+  return bytesToHex(blake3(concatBytes(...chunks)));
+}
+
+export type ParseMintInfoPayloadResult =
+  | { ok: true; info: MintInfoResponse }
+  | { ok: false; error: string };
+
+/**
+ * Parse and cryptographically verify a SIP-0002 `GET /v1/info` JSON payload.
+ * Recomputes `federation_id` from the guardian ML-DSA-65 and SQIsign master keys and rejects
+ * payloads whose `federation_id` does not match the cryptographic derivation.
+ */
+export function parseMintInfoPayload(raw: unknown, queriedUrl: string): ParseMintInfoPayloadResult {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, error: 'Mint /v1/info payload must be a JSON object.' };
+  }
+  const obj = raw as Record<string, unknown>;
+
+  if (typeof obj.federation_id !== 'string' || !isHex64(obj.federation_id.trim())) {
+    return { ok: false, error: 'Mint /v1/info missing valid 64-hex federation_id.' };
+  }
+  const reportedFedId = obj.federation_id.trim().toLowerCase();
+
+  const suiteId = typeof obj.suite_id === 'number' ? obj.suite_id : NaN;
+  if (!Number.isInteger(suiteId) || suiteId < 1 || suiteId > 255) {
+    return { ok: false, error: 'Mint /v1/info missing valid suite_id.' };
+  }
+
+  const custody = obj.custody;
+  if (!custody || typeof custody !== 'object' || Array.isArray(custody)) {
+    return { ok: false, error: 'Mint /v1/info missing custody configuration.' };
+  }
+  const c = custody as Record<string, unknown>;
+  const threshold = typeof c.threshold === 'number' ? c.threshold : NaN;
+  const guardiansTotal = typeof c.guardians_total === 'number' ? c.guardians_total : NaN;
+  const rawGuardians = Array.isArray(c.guardians) ? c.guardians : null;
+  if (!rawGuardians) {
+    return { ok: false, error: 'Mint /v1/info missing custody.guardians array.' };
+  }
+
+  const descriptorInputs: FederationGuardianDescriptorInput[] = [];
+  const guardians: MintGuardianInfoDTO[] = [];
+  const guardianUrlSet = new Set<string>();
+  const guardianUrls: string[] = [];
+
+  for (const item of rawGuardians) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { ok: false, error: 'Malformed guardian entry in mint /v1/info.' };
+    }
+    const g = item as Record<string, unknown>;
+    if (typeof g.guardian_id !== 'number' || !Number.isInteger(g.guardian_id)) {
+      return { ok: false, error: 'Guardian entry missing integer guardian_id.' };
+    }
+    if (
+      typeof g.mldsa65_pk !== 'string' ||
+      typeof g.cold_master_pk !== 'string' ||
+      typeof g.hot_master_pk !== 'string'
+    ) {
+      return { ok: false, error: `Guardian ${g.guardian_id} missing required public keys.` };
+    }
+
+    descriptorInputs.push({
+      guardianId: g.guardian_id,
+      mldsa65Pk: g.mldsa65_pk,
+      coldMasterPk: g.cold_master_pk,
+      hotMasterPk: g.hot_master_pk,
+    });
+
+    const rawUrl = typeof g.url === 'string' ? g.url.trim() : '';
+    const normUrl = rawUrl && isValidMintUrl(rawUrl) ? normalizeMintUrl(rawUrl) : '';
+    const name =
+      typeof g.name === 'string' && g.name.trim()
+        ? g.name.trim().slice(0, 64)
+        : `guardian-${g.guardian_id}`;
+
+    guardians.push({
+      guardianId: g.guardian_id,
+      name,
+      url: normUrl,
+    });
+
+    if (normUrl && !guardianUrlSet.has(normUrl)) {
+      guardianUrlSet.add(normUrl);
+      guardianUrls.push(normUrl);
+    }
+  }
+
+  let computedFedId: string;
+  try {
+    computedFedId = computeFederationId({
+      threshold,
+      guardiansTotal,
+      suiteId,
+      guardians: descriptorInputs,
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      error:
+        err instanceof Error
+          ? `Invalid SIP-0002 federation descriptors: ${err.message}`
+          : 'Invalid SIP-0002 federation descriptors.',
+    };
+  }
+
+  if (computedFedId !== reportedFedId) {
+    return {
+      ok: false,
+      error: `Mint /v1/info federation_id mismatch (reported ${reportedFedId.slice(0, 12)}…, computed ${computedFedId.slice(0, 12)}…).`,
+    };
+  }
+
+  guardians.sort((a, b) => a.guardianId - b.guardianId);
+
+  const statusRaw = typeof obj.status === 'string' ? obj.status.trim().toUpperCase() : '';
+  const status: 'ACTIVE' | 'MIGRATING' | null =
+    statusRaw === 'ACTIVE' || statusRaw === 'MIGRATING' ? statusRaw : null;
+
+  const migrationTargetFedId =
+    typeof obj.migration_target_fed_id === 'string' && isHex64(obj.migration_target_fed_id.trim())
+      ? obj.migration_target_fed_id.trim().toLowerCase()
+      : null;
+
+  return {
+    ok: true,
+    info: {
+      url: normalizeMintUrl(queriedUrl),
+      reachable: true,
+      federationId: computedFedId,
+      federationIdVerified: true,
+      network: normalizeNetwork(obj.network),
+      suiteId,
+      status,
+      migrationTargetFedId,
+      custodyMode: typeof c.mode === 'string' && c.mode.trim() ? c.mode.trim() : null,
+      threshold,
+      guardiansTotal,
+      guardians,
+      guardianUrls,
+    },
+  };
+}
+
+export type TokenMintMatchStatus = 'accepted' | 'checking' | 'mismatch' | 'unverified';
+
+export type TokenMintMatchKind =
+  | 'no_restriction'
+  | 'exact'
+  | 'federation_guardian'
+  | 'federation_id'
+  | 'url_fallback';
+
+export interface TokenMintMatchResult {
+  status: TokenMintMatchStatus;
+  /** Populated when `status === 'accepted'`. */
+  matchKind: TokenMintMatchKind | null;
+  /** Resolved federation matching `token.fedId`, when available. */
+  matchedFederation: MintInfoResponse | null;
+  /** Matched guardian metadata when `token.gatewayUrl` corresponds to a guardian of `matchedFederation`. */
+  matchedGuardian: MintGuardianInfoDTO | null;
+  /** Distinct verified federations resolved from the seller's accepted mint list. */
+  expectedFederations: MintInfoResponse[];
+  /** Accepted mint URLs that could not be reached to fetch `/v1/info`. */
+  unreachableMintUrls: string[];
+}
+
+/**
+ * Evaluate whether a SIP-0002 `scashA...` token belongs to one of a seller's accepted eCash mints.
+ *
+ * Matches authoritatively by cryptographically verified `federation_id` so tokens sent via ANY
+ * guardian gateway of the same federation (e.g. `scruple.satoshirouter.com` when the seller
+ * listed `scruple.grownostr.org`) are accepted, while tokens from a different federation are
+ * flagged even if their `gatewayUrl` field spoofs a seller URL.
+ */
+export function evaluateTokenMintMatch(
+  token: { fedId: string; gatewayUrl: string },
+  acceptedMintUrls: readonly string[],
+  resolvedMints: ReadonlyMap<string, MintInfoResponse>,
+): TokenMintMatchResult {
+  const acceptedNormUrls: string[] = [];
+  const acceptedUrlSet = new Set<string>();
+  for (const raw of acceptedMintUrls) {
+    const norm = normalizeMintUrl(raw);
+    if (norm && !acceptedUrlSet.has(norm)) {
+      acceptedUrlSet.add(norm);
+      acceptedNormUrls.push(norm);
+    }
+  }
+
+  if (acceptedNormUrls.length === 0) {
+    return {
+      status: 'accepted',
+      matchKind: 'no_restriction',
+      matchedFederation: null,
+      matchedGuardian: null,
+      expectedFederations: [],
+      unreachableMintUrls: [],
+    };
+  }
+
+  const fedById = new Map<string, MintInfoResponse>();
+  const resolvedUrlToFedId = new Map<string, string>();
+  const unreachableMintUrls: string[] = [];
+  let pendingCount = 0;
+
+  for (const url of acceptedNormUrls) {
+    const info = resolvedMints.get(url);
+    if (!info) {
+      pendingCount += 1;
+      continue;
+    }
+    if (info.reachable && info.federationId && info.federationIdVerified) {
+      const fid = info.federationId.toLowerCase();
+      if (!fedById.has(fid)) {
+        fedById.set(fid, info);
+      }
+      resolvedUrlToFedId.set(url, fid);
+    } else {
+      unreachableMintUrls.push(url);
+    }
+  }
+
+  const expectedFederations = Array.from(fedById.values());
+  const tokenFedId = token.fedId.trim().toLowerCase();
+  const tokenGatewayNorm = normalizeMintUrl(token.gatewayUrl);
+
+  // 1. Cryptographic federation_id match (authoritative per SIP-0002).
+  const matchedFed = isHex64(tokenFedId) ? (fedById.get(tokenFedId) ?? null) : null;
+  if (matchedFed) {
+    const matchedGuardian =
+      tokenGatewayNorm.length > 0
+        ? (matchedFed.guardians.find((g) => normalizeMintUrl(g.url) === tokenGatewayNorm) ?? null)
+        : null;
+    const isDirectAcceptedUrl =
+      tokenGatewayNorm.length > 0 && acceptedUrlSet.has(tokenGatewayNorm);
+    const isKnownGuardianUrl =
+      matchedGuardian !== null ||
+      (tokenGatewayNorm.length > 0 &&
+        matchedFed.guardianUrls.some((u) => normalizeMintUrl(u) === tokenGatewayNorm));
+    const matchKind: TokenMintMatchKind = isDirectAcceptedUrl
+      ? 'exact'
+      : isKnownGuardianUrl
+        ? 'federation_guardian'
+        : 'federation_id';
+
+    return {
+      status: 'accepted',
+      matchKind,
+      matchedFederation: matchedFed,
+      matchedGuardian,
+      expectedFederations,
+      unreachableMintUrls,
+    };
+  }
+
+  // 2. Wait for remaining accepted mint lookups before raising any warning.
+  if (pendingCount > 0) {
+    return {
+      status: 'checking',
+      matchKind: null,
+      matchedFederation: null,
+      matchedGuardian: null,
+      expectedFederations,
+      unreachableMintUrls,
+    };
+  }
+
+  // 3. Offline/unreachable mint fallback: if token URL directly matches an unreachable accepted
+  //    mint URL, allow it cleanly without falsely claiming it's unrecognized.
+  if (tokenGatewayNorm.length > 0 && unreachableMintUrls.includes(tokenGatewayNorm)) {
+    return {
+      status: 'accepted',
+      matchKind: 'url_fallback',
+      matchedFederation: null,
+      matchedGuardian: null,
+      expectedFederations,
+      unreachableMintUrls,
+    };
+  }
+
+  // 4. Hard mismatch when every accepted mint resolved (none matched token.fedId) OR when the
+  //    token's gatewayUrl claims a resolved mint URL whose verified federation_id disagrees.
+  if (
+    unreachableMintUrls.length === 0 ||
+    (tokenGatewayNorm.length > 0 && resolvedUrlToFedId.has(tokenGatewayNorm))
+  ) {
+    return {
+      status: 'mismatch',
+      matchKind: null,
+      matchedFederation: null,
+      matchedGuardian: null,
+      expectedFederations,
+      unreachableMintUrls,
+    };
+  }
+
+  // 5. At least one accepted mint could not be reached and token URL is different — cannot prove
+  //    whether they share a federation.
+  return {
+    status: 'unverified',
+    matchKind: null,
+    matchedFederation: null,
+    matchedGuardian: null,
+    expectedFederations,
+    unreachableMintUrls,
+  };
 }
