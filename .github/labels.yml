@@ -1,0 +1,71 @@
+# Curated GitHub label catalog for scruple-money/scruple-marketplace
+# Apply via `gh label create --force` during repository provisioning.
+
+# Type labels
+- name: bug
+  color: "d73a4a"
+  description: Something isn't working as expected
+- name: enhancement
+  color: "a2eeef"
+  description: New feature, workflow improvement, or UX polish
+- name: security
+  color: "b60205"
+  description: Security hardening, privacy isolation, or auth/moderation fix
+- name: performance
+  color: "fbca04"
+  description: Query latency, FTS5 search speed, or bundle size improvement
+- name: documentation
+  color: "0075ca"
+  description: Improvements or additions to README, architecture docs, or deploy guides
+- name: dependencies
+  color: "0366d6"
+  description: Pull requests that update npm or GitHub Actions dependencies
+- name: breaking-change
+  color: "e11d48"
+  description: Backwards-incompatible Nostr event schema, REST API, or MCP tool change
+
+# Area labels
+- name: "area: shared"
+  color: "1d76db"
+  description: Shared Nostr schemas, Scruple L1/eCash codecs, order reducer, reputation & SQLite schema
+- name: "area: relay"
+  color: "5319e7"
+  description: Nostr WebSocket relay, NIP-42/50/59 enforcement, and pre-moderation gating
+- name: "area: blossom"
+  color: "006b75"
+  description: BUD-01/02/06/11/12 media server and blob takedown
+- name: "area: moderation-mcp"
+  color: "a83a1e"
+  description: Admin console, NIP-98/Bearer auth, REST moderation API, and /mcp server
+- name: "area: payments"
+  color: "0e8a16"
+  description: Non-custodial Scruple L1 verification, SIP-0002 eCash inspection, and order settlement
+- name: "area: client"
+  color: "c2e0c6"
+  description: React SPA, editorial Light/Dark design system, and NIP-07/NIP-46 signers
+- name: "area: deploy"
+  color: "d4c5f9"
+  description: Systemd unit, Proxmox LXC, Cloudflare Tunnel, and self-hosting docs
+- name: "area: ci"
+  color: "bfd4f2"
+  description: GitHub Actions CI, security audits, and repo automation
+
+# Triage & community labels
+- name: good first issue
+  color: "7057ff"
+  description: Good entry point for newcomers to the codebase
+- name: help wanted
+  color: "008672"
+  description: Extra attention or community contribution is welcome
+- name: "priority: high"
+  color: "d93f0b"
+  description: High-priority issue impacting marketplace integrity or user privacy
+- name: question
+  color: "d876e3"
+  description: Further information or clarification is requested
+- name: duplicate
+  color: "cfd3d7"
+  description: This issue or pull request already exists
+- name: wontfix
+  color: "ffffff"
+  description: Out of scope or will not be worked on

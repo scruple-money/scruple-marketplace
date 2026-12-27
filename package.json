@@ -1,0 +1,54 @@
+{
+  "name": "scruple-marketplace",
+  "version": "0.1.0",
+  "description": "Non-custodial Nostr marketplace for physical goods and fixed digital services settled in Scruple (XSL / ℈) over L1 and SIP-0002 eCash",
+  "private": true,
+  "license": "MIT",
+  "homepage": "https://github.com/scruple-money/scruple-marketplace#readme",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/scruple-money/scruple-marketplace.git"
+  },
+  "bugs": {
+    "url": "https://github.com/scruple-money/scruple-marketplace/issues"
+  },
+  "keywords": [
+    "scruple",
+    "xsl",
+    "nostr",
+    "marketplace",
+    "ecash",
+    "sip-0002",
+    "non-custodial",
+    "mcp",
+    "blossom",
+    "nip-99",
+    "nip-59",
+    "nip-42",
+    "nip-50"
+  ],
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "build:shared": "npm run build --workspace=@scruple-marketplace/shared",
+    "build:backend": "npm run build --workspace=@scruple-marketplace/shared && npm run build --workspace=@scruple-marketplace/relay && npm run build --workspace=@scruple-marketplace/blossom && npm run build --workspace=@scruple-marketplace/server",
+    "build": "npm run build:backend && npm run build --workspace=@scruple-marketplace/client",
+    "dev:server": "npm run dev --workspace=@scruple-marketplace/server",
+    "dev:client": "npm run dev --workspace=@scruple-marketplace/client",
+    "seed": "tsx scripts/seed-dev.ts",
+    "start": "npm run start --workspace=@scruple-marketplace/server",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

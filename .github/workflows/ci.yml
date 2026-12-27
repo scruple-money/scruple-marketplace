@@ -1,0 +1,130 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build, Typecheck & Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js ${{ matrix.node }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Audit runtime dependencies
+        run: npm audit --omit=dev --audit-level=high
+
+      - name: Typecheck all workspaces
+        run: npm run typecheck
+
+      - name: Build all workspaces (shared, relay, blossom, server, client)
+        run: npm run build
+
+      - name: Verify @scruple-marketplace/shared root barrel is browser-safe
+        run: |
+          node -e "
+            import('node:fs').then(({ readFileSync }) => {
+              const entry = readFileSync('packages/shared/dist/index.js', 'utf8');
+              if (/['\"]node:/.test(entry)) {
+                console.error('Node built-in import leaked into browser-safe @scruple-marketplace/shared entry');
+                process.exit(1);
+              }
+            });
+          "
+
+      - name: Run unit & integration test suites
+        run: npm test
+
+      - name: Smoke test dev seeder & compiled production server
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'kill "${SERVER_PID:-}" 2>/dev/null || true; rm -rf "$TMP_DIR"' EXIT
+
+          npx tsx scripts/seed-dev.ts \
+            --db "$TMP_DIR/marketplace.sqlite" \
+            --blossom-dir "$TMP_DIR/blossom" \
+            --network mainnet
+
+          NODE_ENV=production \
+          HOST=127.0.0.1 \
+          PORT=3199 \
+          DATABASE_PATH="$TMP_DIR/marketplace.sqlite" \
+          BLOSSOM_STORAGE_DIR="$TMP_DIR/blossom" \
+          SCRUPLE_CHAIN_BACKEND=mock \
+          RELAY_PUBLIC_URL=ws://127.0.0.1:3199/ws \
+          PUBLIC_URL=http://127.0.0.1:3199 \
+          node packages/server/dist/index.js > "$TMP_DIR/server.log" 2>&1 &
+          SERVER_PID=$!
+
+          for _ in $(seq 1 30); do
+            curl -fsS http://127.0.0.1:3199/api/health >/dev/null 2>&1 && break
+            sleep 0.5
+          done
+
+          curl -fsS http://127.0.0.1:3199/api/health | node -e "
+            const data = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+            if (!data.ok || data.relay.activeListings !== 12) {
+              console.error('Unexpected health payload:', data);
+              process.exit(1);
+            }
+          "
+          curl -fsS -H 'Accept: application/nostr+json' http://127.0.0.1:3199/ | node -e "
+            const nip11 = JSON.parse(require('node:fs').readFileSync(0, 'utf8'));
+            if (!Array.isArray(nip11.supported_nips) || !nip11.supported_nips.includes(42)) {
+              console.error('Unexpected NIP-11 payload:', nip11);
+              process.exit(1);
+            }
+          "
+          # Production guards: dev-only routes must return 403, GET /mcp must return 405
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3199/api/dev/mock-tx -H 'Content-Type: application/json' -d '{}')" = "403"
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:3199/api/dev/claim-admin -H 'Content-Type: application/json' -d '{}')" = "403"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3199/mcp)" = "405"
+          echo "Production smoke test passed."
+
+  hygiene:
+    name: Repository & Deploy Script Hygiene
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify shell scripts pass bash -n
+        run: bash -n deploy/redeploy.sh
+
+      - name: Verify no secret or local env files are committed
+        run: |
+          if git ls-files --error-unmatch .env >/dev/null 2>&1; then
+            echo "ERROR: .env must never be committed!" >&2
+            exit 1
+          fi
+          if git ls-files '*.sqlite' '*.db' | grep -q .; then
+            echo "ERROR: SQLite database files must never be committed!" >&2
+            exit 1
+          fi

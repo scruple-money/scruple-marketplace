@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security Vulnerability Report (Private)
+    url: https://github.com/scruple-money/scruple-marketplace/security/advisories/new
+    about: Report authentication, kind:1059 privacy, moderation-bypass, or XSS vulnerabilities privately here.
+  - name: Scruple Protocol & SIPs
+    url: https://github.com/scruple-money/sips
+    about: Discuss Scruple Improvement Proposals (SIP-0002 federated eCash, L1 protocol, etc.).
+  - name: Scruple Documentation
+    url: https://scruple.money
+    about: Official Scruple (XSL / ℈) documentation, whitepaper, and protocol specification.

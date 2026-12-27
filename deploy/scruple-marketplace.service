@@ -1,0 +1,39 @@
+[Unit]
+Description=Scruple Marketplace (Non-Custodial Nostr Relay, Blossom Media & Web App)
+Documentation=https://marketplace.scruple.money
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=scruple-marketplace
+Group=scruple-marketplace
+WorkingDirectory=/opt/scruple-marketplace
+EnvironmentFile=/etc/scruple-marketplace/scruple-marketplace.env
+ExecStart=/usr/bin/node /opt/scruple-marketplace/packages/server/dist/index.js
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# Hardening — strictly non-custodial, read-only app tree, isolated state directory
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/var/lib/scruple-marketplace
+UMask=0027
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=scruple-marketplace
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a bug in Scruple Marketplace (relay, moderation/MCP, Blossom, payments, or web client)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug! For security or privacy vulnerabilities (auth bypass, `kind: 1059` leakage, moderation bypass, XSS), please use [Private Vulnerability Reporting](https://github.com/scruple-money/scruple-marketplace/security/advisories/new) instead of a public issue.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area
+      options:
+        - Catalog Browse / Search (NIP-50 / Facets)
+        - Nostr Relay (NIP-42 / NIP-09 / NIP-59 Isolation)
+        - Pre-Moderation Queue / Admin Console (/admin)
+        - Admin REST API or Streamable HTTP MCP (/mcp)
+        - Non-Custodial Checkout / L1 Verification / SIP-0002 eCash
+        - NIP-17 Direct Messages
+        - Blossom Media Server (/media)
+        - Client UI / Signers (NIP-07 / NIP-46 Bunker / Themes)
+        - Deployment / Self-Hosting
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      placeholder: "e.g. Node 24.x, Chromium 135, NIP-07 Alby / Bunker, Scruple mainnet"
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version / Commit SHA
+      placeholder: "e.g. 0.1.0 or commit hash"
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What Happened?
+      description: Describe the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Include clear steps, WebSocket/HTTP/MCP payloads, or logs (redact any API keys or secrets!).
+    validations:
+      required: true

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Scruple Marketplace — Non-Custodial Nostr Commerce in XSL (℈)</title>
+    <meta
+      name="description"
+      content="Non-custodial Nostr marketplace for physical goods and fixed digital services settled directly in Scruple (XSL / ℈) over Layer 1 and SIP-0002 federated eCash."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="theme-color" content="#f3efe4" />
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('scruple-marketplace-theme');
+          var t = raw === 'dark' ? 'dark' : raw === 'light' ? 'light' : null;
+          if (t) {
+            document.documentElement.dataset.theme = t;
+            var m = document.querySelector('meta[name="theme-color"]');
+            if (m) m.content = t === 'dark' ? '#050404' : '#f3efe4';
+          }
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="canonical" href="https://marketplace.scruple.money/" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Scruple Marketplace" />
+    <meta property="og:title" content="Scruple Marketplace — Non-Custodial Nostr Commerce in XSL (℈)" />
+    <meta
+      property="og:description"
+      content="Non-custodial Nostr marketplace for physical goods and fixed digital services settled directly in Scruple (XSL / ℈) over Layer 1 and SIP-0002 federated eCash."
+    />
+    <meta property="og:url" content="https://marketplace.scruple.money/" />
+
+    <!-- Twitter / X Card -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Scruple Marketplace — Non-Custodial Nostr Commerce in XSL (℈)" />
+    <meta
+      name="twitter:description"
+      content="Non-custodial Nostr marketplace for physical goods and fixed digital services settled directly in Scruple (XSL / ℈) over Layer 1 and SIP-0002 federated eCash."
+    />
+  </head>
+  <body>
+    <a class="skip" href="#main-content">Skip to content</a>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -1,0 +1,10 @@
+# Core Nostr protocol, relay isolation, moderation/MCP security, and CI require maintainer review.
+
+* @barrydeen
+
+/packages/shared/ @barrydeen
+/packages/relay/ @barrydeen
+/packages/blossom/ @barrydeen
+/packages/server/ @barrydeen
+/deploy/ @barrydeen
+/.github/ @barrydeen
