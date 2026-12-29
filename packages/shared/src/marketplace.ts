@@ -8,12 +8,11 @@ import {
 } from './nostr.js';
 import {
   formatGrainsAsXsl,
-  parseScrupleAddress,
   parseXslToSafeGrains,
   type ScrupleNetwork,
 } from './scruple-address.js';
 
-export const SCRUPLE_RAILS = ['xsl-ecash'] as const;
+export const SCRUPLE_RAILS = ['xsl-ecash', 'xsl-l1'] as const;
 export type ScrupleRail = (typeof SCRUPLE_RAILS)[number];
 
 export const LISTING_TYPES = ['physical', 'digital', 'service'] as const;
@@ -274,6 +273,7 @@ export const PHYSICAL_REVIEW_TAGS = [
   'great-quality',
   'responsive',
   'smooth-ecash',
+  'smooth-onchain',
   'delayed',
   'not-as-described',
 ] as const;
@@ -285,6 +285,7 @@ export const DIGITAL_SERVICE_REVIEW_TAGS = [
   'above-and-beyond',
   'responsive',
   'smooth-ecash',
+  'smooth-onchain',
   'delayed',
   'issue-resolved',
 ] as const;
@@ -300,6 +301,7 @@ export const REVIEW_TAGS = [
   'above-and-beyond',
   'responsive',
   'smooth-ecash',
+  'smooth-onchain',
   'issue-resolved',
   'delayed',
   'not-as-described',
@@ -327,7 +329,7 @@ const TAG_RE = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const HEX_64_RE = /^[0-9a-fA-F]{64}$/;
 
 export function isScrupleRail(value: unknown): value is ScrupleRail {
-  return value === 'xsl-ecash';
+  return value === 'xsl-ecash' || value === 'xsl-l1';
 }
 
 export function isListingType(value: unknown): value is ListingType {
@@ -491,7 +493,7 @@ export interface MerchantStallInput {
 
 export function validateStallInput(
   input: MerchantStallInput,
-  expectedNetwork?: ScrupleNetwork,
+  _expectedNetwork?: ScrupleNetwork,
 ): ValidationResult {
   const stallId = (input.stallId ?? 'default').trim();
   if (!SLUG_RE.test(stallId)) {
@@ -524,25 +526,26 @@ export function validateStallInput(
   }
   if (input.acceptedRails !== undefined) {
     if (!Array.isArray(input.acceptedRails) || input.acceptedRails.length === 0) {
-      return { ok: false, error: 'Scruple Marketplace accepts eCash payments only.' };
+      return {
+        ok: false,
+        error: 'At least one Scruple payment rail ("xsl-ecash" or "xsl-l1") is required.',
+      };
     }
     for (const r of input.acceptedRails) {
       if (!isScrupleRail(r)) {
-        return { ok: false, error: 'Scruple Marketplace accepts eCash payments only.' };
+        return {
+          ok: false,
+          error: `Unsupported Scruple payment rail: ${String(r)} (allowed: "xsl-ecash", "xsl-l1").`,
+        };
       }
     }
   }
   if (input.xslAddress && input.xslAddress.trim()) {
-    const parsed = parseScrupleAddress(input.xslAddress);
-    if (!parsed.ok) {
-      return { ok: false, error: `Invalid Scruple address: ${parsed.error}` };
-    }
-    if (expectedNetwork && parsed.network !== null && parsed.network !== expectedNetwork) {
-      return {
-        ok: false,
-        error: `Scruple address network (${parsed.network}) does not match expected network (${expectedNetwork}).`,
-      };
-    }
+    return {
+      ok: false,
+      error:
+        'Static public Scruple addresses are not allowed on storefronts to protect privacy. Provide a fresh receive address privately when accepting each on-chain order.',
+    };
   }
   if (input.ecashMints) {
     for (const url of input.ecashMints) {
@@ -566,7 +569,7 @@ export function buildStallTemplate(
     new Set(
       input.acceptedRails && input.acceptedRails.length > 0
         ? input.acceptedRails
-        : (['xsl-ecash'] as const),
+        : (['xsl-ecash', 'xsl-l1'] as const),
     ),
   );
 
@@ -584,10 +587,6 @@ export function buildStallTemplate(
   if (input.responseTime?.trim()) tags.push(['response_time', input.responseTime.trim()]);
   for (const rail of rails) {
     tags.push(['rail', rail]);
-  }
-  if (input.xslAddress?.trim()) {
-    const parsed = parseScrupleAddress(input.xslAddress);
-    tags.push(['xsl_address', parsed.ok ? parsed.address : input.xslAddress.trim()]);
   }
   for (const mint of Array.from(new Set((input.ecashMints ?? []).map((m) => m.trim().replace(/\/+$/, ''))))) {
     if (mint) tags.push(['ecash_mint', mint]);
@@ -629,13 +628,14 @@ export function parseStallEvent(event: NostrEvent): MerchantStall | null {
   const rawRailTags = getAllTagValues(event.tags, 'rail')
     .map((r) => r.trim())
     .filter(Boolean);
-  if (rawRailTags.length > 0 && !rawRailTags.includes('xsl-ecash')) {
+  const validRails = Array.from(new Set(rawRailTags.filter(isScrupleRail)));
+  if (rawRailTags.length > 0 && validRails.length === 0) {
     return null;
   }
-  const acceptedRails: ScrupleRail[] = ['xsl-ecash'];
-  const rawXslAddr = getTagValue(event.tags, 'xsl_address');
-  const parsedAddr = rawXslAddr ? parseScrupleAddress(rawXslAddr) : null;
-  const xslAddress = parsedAddr && parsedAddr.ok ? parsedAddr.address : null;
+  const acceptedRails: ScrupleRail[] =
+    validRails.length > 0 ? validRails : ['xsl-ecash', 'xsl-l1'];
+  // Privacy invariant: never surface static public L1 addresses on storefronts
+  const xslAddress: string | null = null;
 
   const ecashMints = Array.from(
     new Set(getAllTagValues(event.tags, 'ecash_mint').filter(isValidMintUrl)),
@@ -747,7 +747,7 @@ export interface MarketplaceListingInput {
 
 export function validateListingInput(
   input: MarketplaceListingInput,
-  expectedNetwork?: ScrupleNetwork,
+  _expectedNetwork?: ScrupleNetwork,
 ): ValidationResult {
   if (typeof input.slug !== 'string' || !SLUG_RE.test(input.slug.trim())) {
     return { ok: false, error: 'slug must be 1–96 URL-safe alphanumeric/hyphen characters.' };
@@ -776,11 +776,17 @@ export function validateListingInput(
   }
   if (input.acceptedRails !== undefined) {
     if (!Array.isArray(input.acceptedRails) || input.acceptedRails.length === 0) {
-      return { ok: false, error: 'Scruple Marketplace accepts eCash payments only.' };
+      return {
+        ok: false,
+        error: 'At least one Scruple payment rail ("xsl-ecash" or "xsl-l1") is required.',
+      };
     }
     for (const r of input.acceptedRails) {
       if (!isScrupleRail(r)) {
-        return { ok: false, error: 'Scruple Marketplace accepts eCash payments only.' };
+        return {
+          ok: false,
+          error: `Unsupported Scruple payment rail: ${String(r)} (allowed: "xsl-ecash", "xsl-l1").`,
+        };
       }
     }
   }
@@ -843,16 +849,11 @@ export function validateListingInput(
     }
   }
   if (input.xslAddress && input.xslAddress.trim()) {
-    const parsed = parseScrupleAddress(input.xslAddress);
-    if (!parsed.ok) {
-      return { ok: false, error: `Invalid Scruple address: ${parsed.error}` };
-    }
-    if (expectedNetwork && parsed.network !== null && parsed.network !== expectedNetwork) {
-      return {
-        ok: false,
-        error: `Scruple address network (${parsed.network}) does not match expected network (${expectedNetwork}).`,
-      };
-    }
+    return {
+      ok: false,
+      error:
+        'Static public Scruple addresses are not allowed on listings to protect privacy. Provide a fresh receive address privately when accepting each on-chain order.',
+    };
   }
   if (input.ecashMints) {
     for (const m of input.ecashMints) {
@@ -893,7 +894,7 @@ export function buildListingTemplate(
     new Set(
       input.acceptedRails && input.acceptedRails.length > 0
         ? input.acceptedRails
-        : (['xsl-ecash'] as const),
+        : (['xsl-ecash', 'xsl-l1'] as const),
     ),
   );
 
@@ -955,10 +956,6 @@ export function buildListingTemplate(
   }
   for (const spec of input.specs ?? []) {
     tags.push(['spec', spec.label.trim(), spec.value.trim()]);
-  }
-  if (input.xslAddress?.trim()) {
-    const parsed = parseScrupleAddress(input.xslAddress);
-    tags.push(['xsl_address', parsed.ok ? parsed.address : input.xslAddress.trim()]);
   }
   for (const mint of Array.from(
     new Set((input.ecashMints ?? []).map((m) => m.trim().replace(/\/+$/, ''))),
@@ -1024,10 +1021,12 @@ export function parseListingEvent(event: NostrEvent): MarketplaceListing | null 
   const rawRailTags = getAllTagValues(event.tags, 'rail')
     .map((r) => r.trim())
     .filter(Boolean);
-  if (rawRailTags.length > 0 && !rawRailTags.includes('xsl-ecash')) {
+  const validRails = Array.from(new Set(rawRailTags.filter(isScrupleRail)));
+  if (rawRailTags.length > 0 && validRails.length === 0) {
     return null;
   }
-  const acceptedRails: ScrupleRail[] = ['xsl-ecash'];
+  const acceptedRails: ScrupleRail[] =
+    validRails.length > 0 ? validRails : ['xsl-ecash', 'xsl-l1'];
 
   const rawStatus = getTagValue(event.tags, 'status');
   const status: ListingStatus = isListingStatus(rawStatus) ? rawStatus : 'active';
@@ -1076,9 +1075,8 @@ export function parseListingEvent(event: NostrEvent): MarketplaceListing | null 
     }
   }
 
-  const rawAddr = getTagValue(event.tags, 'xsl_address');
-  const parsedAddr = rawAddr ? parseScrupleAddress(rawAddr) : null;
-  const xslAddress = parsedAddr && parsedAddr.ok ? parsedAddr.address : null;
+  // Privacy invariant: never surface static public L1 addresses on listings
+  const xslAddress: string | null = null;
 
   const ecashMints = Array.from(
     new Set(getAllTagValues(event.tags, 'ecash_mint').filter(isValidMintUrl)),

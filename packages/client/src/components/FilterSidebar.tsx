@@ -6,12 +6,14 @@ import {
   SCRUPLE_SYMBOL,
   type ListingType,
   type MarketplaceCategory,
+  type ScrupleRail,
 } from '@scruple-marketplace/shared';
 import { browsePath } from '../lib/routes';
 
 export interface BrowseFilterState {
   listingType: ListingType | 'all';
   category: string | 'all';
+  rail: ScrupleRail | 'all';
   minXsl: string;
   maxXsl: string;
   minRating: number | null;
@@ -22,6 +24,7 @@ export interface BrowseFilterState {
 export const DEFAULT_BROWSE_FILTERS: BrowseFilterState = {
   listingType: 'all',
   category: 'all',
+  rail: 'all',
   minXsl: '',
   maxXsl: '',
   minRating: null,
@@ -55,6 +58,12 @@ const RATING_OPTIONS: ReadonlyArray<{ value: number | null; label: string }> = [
   { value: null, label: 'Any' },
   { value: 4, label: '4★+' },
   { value: 4.5, label: '4.5★+' },
+];
+
+const RAIL_OPTIONS: ReadonlyArray<{ value: ScrupleRail | 'all'; label: string }> = [
+  { value: 'all', label: 'All' },
+  { value: 'xsl-ecash', label: 'Scruple eCash' },
+  { value: 'xsl-l1', label: 'On-Chain XSL' },
 ];
 
 function selectVisibleCategories(
@@ -364,7 +373,25 @@ export const FilterSidebar: React.FC<FilterSidebarProps> = ({
           )}
       </div>
 
-      {/* 3. Price Range */}
+      {/* 3. Payment Method */}
+      <div className="filter-section">
+        <div className="filter-group-title">PAYMENT METHOD</div>
+        <div className="filter-pill-list" role="group" aria-label="Payment method">
+          {RAIL_OPTIONS.map((opt) => (
+            <button
+              key={opt.value}
+              type="button"
+              className={`filter-pill${filters.rail === opt.value ? ' active' : ''}`}
+              aria-pressed={filters.rail === opt.value}
+              onClick={() => onChange({ ...filters, rail: opt.value })}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* 4. Price Range */}
       <div className="filter-section">
         <div className="filter-group-title">
           PRICE RANGE ({SCRUPLE_SYMBOL} XSL)

@@ -2,7 +2,7 @@
 
 **Domain:** `marketplace.scruple.money`  
 **Currency:** Scruple (`XSL` / `℈`, atomic unit: `grains`, `1 XSL = 100,000,000 grains`)  
-**Payment Rail:** Non-custodial SIP-0002 Post-Quantum Federated eCash (`xsl-ecash` ONLY, unconditional `scashA...` bearer tokens, default mainnet mint `https://scruple.grownostr.org`). Layer 1 (`xsl-l1`) listings, stalls, and order steps are rejected at both the shared validation layer and the relay write gate.  
+**Payment Rails:** Non-custodial SIP-0002 Post-Quantum Federated eCash (`xsl-ecash`, unconditional `scashA...` bearer tokens, default mainnet mint `https://scruple.grownostr.org`) AND direct On-Chain Scruple Layer 1 (`xsl-l1`). To prevent address reuse, static `xsl_address` tags on public stalls (`kind: 30017`) and listings (`kind: 30402`) are strictly prohibited at both the shared validation layer and relay write gate; sellers supply a fresh per-order `paymentAddress` privately inside NIP-59 `order_accepted` when accepting an on-chain order.  
 **Design Identity:** Follows the flagship `scruple.money` archival parchment editorial aesthetic (warm paper `#f3efe4`/`#faf7ef`, deep ink `#17140d`, terracotta rust `#a83a1e`, olive `#59613f`, gold `#a8863a`, 0px border radius, hairline borders, `Instrument Serif` + `Newsreader` + `JetBrains Mono` + `Noto Serif Display` for `℈`).
 
 This document defines the **frozen contracts** shared across all packages and parallel implementation streams (`relay-blossom`, `server-ops`, `client-foundation`, `ui-marketplace`, `ui-commerce`).
@@ -189,7 +189,8 @@ Validates a Scruple Bech32m/legacy address via `validateScrupleAddress()` and op
 - `summary`: short tagline (<= 240 chars)
 - `banner`, `avatar`: Blossom `/media/...` or `https://` image URLs
 - `location`, `shipping_origin`, `shipping_policy`, `return_policy`, `response_time`, `website`
-- `rail`: `"xsl-ecash"` only (non-eCash rails including `"xsl-l1"` are rejected by the relay with `invalid: Scruple Marketplace accepts eCash (xsl-ecash) only`)
+- `rail`: repeatable `"xsl-ecash"` and/or `"xsl-l1"` (defaults to both when omitted; unsupported rails rejected)
+- `xsl_address`: **forbidden** on public stalls to prevent address reuse (sellers provide a fresh per-order address privately inside `order_accepted`)
 - `ecash_mint`: repeatable preferred SIP-0002 mint URL(s) (`https://...`)
 - `content`: Markdown storefront description (parser also supports NIP-15 JSON fallback)
 
@@ -204,7 +205,8 @@ Validates a Scruple Bech32m/legacy address via `validateScrupleAddress()` and op
   - Digital & Services (`group: 'digital-service'`): `code-review-audit`, `web-app-builds`, `ai-automation`, `design-media`, `writing-editing`, `marketing-growth`, `consulting-ops`, `tutoring-coaching`, `audio-music-production`, `data-research`, `business-finance`, `gaming-digital`, `software-templates`, `digital-downloads`, `service-other`
 - `price`: `["price", "<decimalXsl>", "XSL"]` (NIP-99 interop)
 - `price_grains`: `["price_grains", "<exactIntegerGrains>"]` (authoritative exact integer grains!)
-- `rail`: `"xsl-ecash"` only (relay rejects `["rail", "xsl-l1"]` or any non-eCash rail)
+- `rail`: repeatable `"xsl-ecash"` and/or `"xsl-l1"` (defaults to both when omitted; unsupported rails rejected)
+- `xsl_address`: **forbidden** on public listings to prevent address reuse (sellers provide a fresh per-order address privately inside `order_accepted`)
 - `status`: `"active" | "paused" | "sold"`
 - `stock`: non-negative integer (omit for unlimited digital/service)
 - `condition`: `"new" | "like-new" | "used" | "handmade"` (physical goods)
@@ -234,7 +236,7 @@ An order is counted as **mutually verified** by `computeVerifiedOrderSet()` ONLY
 - Self-reviews (`review.pubkey === review.merchantPubkey`) are strictly excluded by `computeMerchantReputation()` and `computeListingReputation()`.
 
 ### 5.5 Private Encrypted Order Protocol (`kind: 1420` inside NIP-59 `kind: 1059`)
-All sensitive commerce details — shipping addresses, project briefs, preferred eCash mint URLs, SIP-0002 `scashA...` bearer tokens, tracking numbers, and private negotiation notes — travel **exclusively** inside NIP-59 gift-wrapped `kind: 1420` rumors sent to **both** the counterparty AND a self-copy wrapped to the sender's own pubkey so the sender's order timeline hydrates seamlessly across devices. All order steps strictly enforce `rail: "xsl-ecash"`, and `payment_sent` requires an unconditional bearer `scashA...` token passing `validateBearerScashToken()`.
+All sensitive commerce details — shipping addresses, project briefs, per-order fresh Scruple on-chain receiving addresses (`paymentAddress`), L1 transaction proofs (`txid`), preferred eCash mint URLs, SIP-0002 `scashA...` bearer tokens, tracking numbers, and private negotiation notes — travel **exclusively** inside NIP-59 gift-wrapped `kind: 1420` rumors sent to **both** the counterparty AND a self-copy wrapped to the sender's own pubkey so the sender's order timeline hydrates seamlessly across devices. Order steps support both `rail: "xsl-ecash"` (requiring an unconditional bearer `scashA...` token on `payment_sent`) and `rail: "xsl-l1"` (requiring the seller to provide a fresh per-order `paymentAddress` on `order_accepted`, and the buyer to supply a 64-hex `txid` on `payment_sent`).
 
 Order step types (`OrderStepPayload`) and deterministic transitions (`reduceOrderTimeline`):
 ```text

@@ -14,16 +14,27 @@ export const RailBadges: React.FC<RailBadgesProps> = ({
   selectedRail = null,
   className,
 }) => {
-  if (rails && rails.length === 0) return null;
+  const effectiveRails: readonly ScrupleRail[] = rails ?? ['xsl-ecash'];
+  if (effectiveRails.length === 0) return null;
 
   return (
     <span className={`rail-badges${className ? ` ${className}` : ''}`}>
-      <span
-        className={`rail-badge rail-badge--ecash${selectedRail === 'xsl-ecash' ? ' rail-badge--selected' : ''}`}
-        title="Instant Scruple eCash payment"
-      >
-        {compact ? 'eCash' : 'Scruple eCash'}
-      </span>
+      {effectiveRails.includes('xsl-ecash') && (
+        <span
+          className={`rail-badge rail-badge--ecash${selectedRail === 'xsl-ecash' ? ' rail-badge--selected' : ''}`}
+          title="Instant Scruple eCash payment"
+        >
+          {compact ? 'eCash' : 'Scruple eCash'}
+        </span>
+      )}
+      {effectiveRails.includes('xsl-l1') && (
+        <span
+          className={`rail-badge rail-badge--l1${selectedRail === 'xsl-l1' ? ' rail-badge--selected' : ''}`}
+          title="Direct on-chain Scruple (XSL) — seller sends a fresh address per order"
+        >
+          {compact ? 'On-Chain' : 'On-Chain XSL'}
+        </span>
+      )}
     </span>
   );
 };

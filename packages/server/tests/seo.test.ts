@@ -370,10 +370,11 @@ describe('Full-route SEO head tags & Schema.org JSON-LD injection', () => {
       // Homepage `/`
       const homeHtml = injectDynamicOgMeta(BASE_HTML, '/', ORIGIN, db);
       expect(extractTitle(homeHtml)).toBe(
-        'Scruple Marketplace — Buy &amp; Sell Goods and Services with Scruple eCash',
+        'Scruple Marketplace — Buy &amp; Sell Goods and Services with Scruple',
       );
       expect(extractMeta(homeHtml, 'name', 'description')).toContain('Scruple eCash');
-      expect(extractMeta(homeHtml, 'name', 'description')).not.toMatch(/Layer 1|\bL1\b|on-chain/i);
+      expect(extractMeta(homeHtml, 'name', 'description')).toContain('on-chain XSL');
+      expect(extractMeta(homeHtml, 'name', 'description')).not.toMatch(/Layer 1|\bL1\b|SIP-0002|NIP-59/i);
       expect(extractMeta(homeHtml, 'name', 'robots')).toBe('index, follow');
       expect(extractCanonical(homeHtml)).toBe(`${ORIGIN}/`);
       expect(extractMeta(homeHtml, 'property', 'og:type')).toBe('website');
@@ -865,8 +866,8 @@ describe('Live HTTP SEO endpoints & de-jargoned seeded catalog integration', () 
     expect(sitemapHead.headers.get('content-type')).toBe('application/xml; charset=utf-8');
     expect(await sitemapHead.text()).toBe('');
 
-    // 3. Every seeded approved listing & merchant URL returns valid SEO tags, JSON-LD, and ZERO awkward jargon or L1 refs
-    const jargonPattern = /SIP-0002|NIP-59|NIP-17|NIP-42|NIP-50|Bech32m|Non-Custodial|Scruple L1|L1 XSL|Layer 1|\bL1\b|on-chain|kind:1059|BUD-01/i;
+    // 3. Every seeded approved listing & merchant URL returns valid SEO tags, JSON-LD, and ZERO protocol jargon
+    const jargonPattern = /SIP-0002|NIP-59|NIP-17|NIP-42|NIP-50|Bech32m|Non-Custodial|Scruple L1|L1 XSL|Layer 1|\bL1\b|kind:1059|BUD-01/i;
 
     const listingUrls = locs.filter((u) => u.includes('/listing/'));
     for (const fullUrl of listingUrls) {
@@ -905,7 +906,7 @@ describe('Live HTTP SEO endpoints & de-jargoned seeded catalog integration', () 
     expect(homeRes.status).toBe(200);
     const homeHtml = await homeRes.text();
     expect(extractTitle(homeHtml)).toBe(
-      'Scruple Marketplace — Buy &amp; Sell Goods and Services with Scruple eCash',
+      'Scruple Marketplace — Buy &amp; Sell Goods and Services with Scruple',
     );
     expect(extractMeta(homeHtml, 'name', 'robots')).toBe('index, follow');
     expect(extractJsonLd(homeHtml)?.['@graph']).toBeDefined();

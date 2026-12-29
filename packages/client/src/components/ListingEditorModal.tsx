@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DUST_FLOOR_GRAINS_NUMBER,
   formatGrains,
   formatGrainsAsXsl,
   getCategoriesByGroup,
   getCategoryBySlug,
+  isBelowL1DustFloor,
   isValidMintUrl,
   parseXslToSafeGrains,
   PHYSICAL_CONDITIONS,
@@ -16,6 +18,7 @@ import {
   type MarketplaceListingInput,
   type MerchantStall,
   type PhysicalCondition,
+  type ScrupleRail,
   type ShippingZone,
 } from '@scruple-marketplace/shared';
 import { slugify } from '../lib/format';
@@ -86,7 +89,7 @@ Describe build quality, materials, dimensions, and what arrives in the box.
 - Mounting hardware & printed quickstart card
 
 ### Fulfillment
-Dispatched within 2 business days after eCash payment is confirmed.`,
+Dispatched within 2 business days after Scruple payment is confirmed.`,
     priceXsl: '12.5',
     condition: 'new',
     stock: '10',
@@ -247,6 +250,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
 
   const [priceXsl, setPriceXsl] = useState('');
   const [status, setStatus] = useState<ListingStatus>('active');
+  const [acceptedRails, setAcceptedRails] = useState<ScrupleRail[]>(['xsl-ecash', 'xsl-l1']);
   const [showPaymentOverrides, setShowPaymentOverrides] = useState(false);
   const [ecashMints, setEcashMints] = useState<string[]>([]);
   const [mintInput, setMintInput] = useState('');
@@ -293,6 +297,11 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       setImages([...initialListing.images]);
       setPriceXsl(formatGrainsAsXsl(initialListing.priceGrains));
       setStatus(initialListing.status);
+      setAcceptedRails(
+        initialListing.acceptedRails.length > 0
+          ? [...initialListing.acceptedRails]
+          : ['xsl-ecash', 'xsl-l1'],
+      );
       setEcashMints([...initialListing.ecashMints]);
       setShowPaymentOverrides(initialListing.ecashMints.length > 0);
       setStock(initialListing.stock !== null ? String(initialListing.stock) : '');
@@ -330,6 +339,11 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       setImages([]);
       setPriceXsl('');
       setStatus('active');
+      setAcceptedRails(
+        defaultStall?.acceptedRails?.length
+          ? [...defaultStall.acceptedRails]
+          : ['xsl-ecash', 'xsl-l1'],
+      );
       setEcashMints([]);
       setShowPaymentOverrides(false);
       setStock('');
@@ -430,6 +444,17 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       setEcashMints((prev) => [...prev, clean]);
     }
     setMintInput('');
+  };
+
+  const toggleRail = (rail: ScrupleRail) => {
+    setAcceptedRails((prev) => {
+      if (prev.includes(rail)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((r) => r !== rail);
+      }
+      const next = [...prev, rail];
+      return (['xsl-ecash', 'xsl-l1'] as const).filter((r) => next.includes(r));
+    });
   };
 
   const addShippingZone = () => {
@@ -588,7 +613,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       listingType,
       category,
       priceGrains: parsedPriceGrains,
-      acceptedRails: ['xsl-ecash'],
+      acceptedRails,
       status,
       stock: listingType === 'physical' ? parsedStock : null,
       condition: listingType === 'physical' && condition ? condition : null,
@@ -600,7 +625,7 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
       requirements: listingType !== 'physical' ? requirements.trim() || null : null,
       specs: compiledSpecs,
       xslAddress: null,
-      ecashMints,
+      ecashMints: acceptedRails.includes('xsl-ecash') ? ecashMints : [],
       tags: finalTags,
       stallId: initialListing?.stallId ?? defaultStall?.stallId ?? 'default',
       publishedAt: initialListing?.publishedAt,
@@ -890,13 +915,13 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
               />
             </div>
 
-            {/* 5. Pricing & Scruple eCash Payments */}
+            {/* 5. Pricing & Scruple Payments */}
             <div
               className="panel"
               style={{ padding: '1rem', background: 'var(--paper)', marginBottom: '1rem' }}
             >
               <div className="eyebrow" style={{ marginBottom: '0.75rem' }}>
-                PRICING &amp; SCRUPLE ECASH PAYMENTS
+                PRICING &amp; SCRUPLE PAYMENTS
               </div>
 
               <div className="form-grid-2" style={{ alignItems: 'start' }}>
@@ -930,80 +955,131 @@ export const ListingEditorModal: React.FC<ListingEditorModalProps> = ({
                 </div>
 
                 <div className="field-group">
-                  <span className="field-label">PAYMENT METHOD</span>
-                  <div className="callout callout-olive" style={{ margin: 0, fontSize: '0.84rem' }}>
-                    <strong>Scruple eCash</strong> — Buyers send encrypted eCash tokens directly to
-                    you inside your Orders inbox. Scan the QR or copy the token into your wallet to
-                    claim.
+                  <span className="field-label">ACCEPTED PAYMENT METHODS *</span>
+                  <div className="rail-toggle-grid">
+                    <button
+                      type="button"
+                      className={`rail-toggle-btn${acceptedRails.includes('xsl-ecash') ? ' selected' : ''}`}
+                      aria-pressed={acceptedRails.includes('xsl-ecash')}
+                      onClick={() => toggleRail('xsl-ecash')}
+                    >
+                      <span>SCRUPLE ECASH</span>
+                      <span className="mono-micro">
+                        {acceptedRails.includes('xsl-ecash') ? 'ON ✓' : 'OFF'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className={`rail-toggle-btn${acceptedRails.includes('xsl-l1') ? ' selected' : ''}`}
+                      aria-pressed={acceptedRails.includes('xsl-l1')}
+                      onClick={() => toggleRail('xsl-l1')}
+                    >
+                      <span>ON-CHAIN XSL</span>
+                      <span className="mono-micro">
+                        {acceptedRails.includes('xsl-l1') ? 'ON ✓' : 'OFF'}
+                      </span>
+                    </button>
                   </div>
                 </div>
               </div>
 
-              <button
-                type="button"
-                className="btn btn-xs btn-ghost"
-                onClick={() => setShowPaymentOverrides((v) => !v)}
-              >
-                {showPaymentOverrides
-                  ? 'HIDE PER-LISTING ECASH MINT OVERRIDES ▲'
-                  : 'OPTIONAL: OVERRIDE ACCEPTED ECASH MINTS ▼'}
-              </button>
-
-              {showPaymentOverrides && (
-                <div style={{ marginTop: '0.85rem' }}>
-                  <div className="field-group" style={{ marginBottom: 0 }}>
-                    <label htmlFor="listing-mint-input" className="field-label">
-                      PER-LISTING ACCEPTED ECASH MINTS (LEAVE BLANK TO USE STOREFRONT DEFAULT)
-                    </label>
-                    <div style={{ display: 'flex', gap: '0.45rem' }}>
-                      <input
-                        id="listing-mint-input"
-                        type="url"
-                        className="input input-mono"
-                        placeholder="https://scruple.grownostr.org"
-                        value={mintInput}
-                        onChange={(e) => setMintInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleAddMint();
-                          }
-                        }}
-                      />
-                      <button
-                        type="button"
-                        className="btn btn-xs btn-subtle"
-                        onClick={handleAddMint}
-                        disabled={!mintInput.trim()}
-                      >
-                        + ADD
-                      </button>
-                    </div>
-                    {ecashMints.length > 0 && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.5rem' }}>
-                        {ecashMints.map((url) => (
-                          <span key={url} className="badge badge-gold">
-                            {url}
-                            <button
-                              type="button"
-                              style={{
-                                border: 'none',
-                                background: 'transparent',
-                                color: 'inherit',
-                                padding: 0,
-                                marginLeft: '0.25rem',
-                              }}
-                              aria-label={`Remove ${url}`}
-                              onClick={() => setEcashMints((prev) => prev.filter((m) => m !== url))}
-                            >
-                              ×
-                            </button>
-                          </span>
-                        ))}
-                      </div>
-                    )}
+              {acceptedRails.includes('xsl-l1') &&
+                parsedPriceGrains !== null &&
+                parsedPriceGrains > 0 &&
+                isBelowL1DustFloor(parsedPriceGrains) && (
+                  <div
+                    className="callout callout-gold"
+                    style={{ marginBottom: '0.8rem', fontSize: '0.84rem' }}
+                  >
+                    <strong>Below on-chain dust floor:</strong> This price is under{' '}
+                    {formatGrains(DUST_FLOOR_GRAINS_NUMBER)} (0.00005 {SCRUPLE_SYMBOL}). Enable{' '}
+                    <strong>Scruple eCash</strong> so buyers can pay sub-dust amounts cleanly.
                   </div>
+                )}
+
+              {acceptedRails.includes('xsl-l1') && (
+                <div
+                  className="callout callout-olive"
+                  style={{
+                    marginBottom: acceptedRails.includes('xsl-ecash') ? '0.75rem' : 0,
+                    fontSize: '0.84rem',
+                  }}
+                >
+                  <strong>Per-order on-chain privacy:</strong> No static address is published on
+                  this listing. Buyers wait for you to send a fresh Scruple address privately when
+                  you accept each on-chain order.
                 </div>
+              )}
+
+              {acceptedRails.includes('xsl-ecash') && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-xs btn-ghost"
+                    onClick={() => setShowPaymentOverrides((v) => !v)}
+                  >
+                    {showPaymentOverrides
+                      ? 'HIDE PER-LISTING ECASH MINT OVERRIDES ▲'
+                      : 'OPTIONAL: OVERRIDE ACCEPTED ECASH MINTS ▼'}
+                  </button>
+
+                  {showPaymentOverrides && (
+                    <div style={{ marginTop: '0.85rem' }}>
+                      <div className="field-group" style={{ marginBottom: 0 }}>
+                        <label htmlFor="listing-mint-input" className="field-label">
+                          PER-LISTING ACCEPTED ECASH MINTS (LEAVE BLANK TO USE STOREFRONT DEFAULT)
+                        </label>
+                        <div style={{ display: 'flex', gap: '0.45rem' }}>
+                          <input
+                            id="listing-mint-input"
+                            type="url"
+                            className="input input-mono"
+                            placeholder="https://scruple.grownostr.org"
+                            value={mintInput}
+                            onChange={(e) => setMintInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddMint();
+                              }
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-subtle"
+                            onClick={handleAddMint}
+                            disabled={!mintInput.trim()}
+                          >
+                            + ADD
+                          </button>
+                        </div>
+                        {ecashMints.length > 0 && (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', marginTop: '0.5rem' }}>
+                            {ecashMints.map((url) => (
+                              <span key={url} className="badge badge-gold">
+                                {url}
+                                <button
+                                  type="button"
+                                  style={{
+                                    border: 'none',
+                                    background: 'transparent',
+                                    color: 'inherit',
+                                    padding: 0,
+                                    marginLeft: '0.25rem',
+                                  }}
+                                  aria-label={`Remove ${url}`}
+                                  onClick={() => setEcashMints((prev) => prev.filter((m) => m !== url))}
+                                >
+                                  ×
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
             </div>
 

@@ -4,6 +4,7 @@ import {
   validateStallInput,
   type MerchantStall,
   type MerchantStallInput,
+  type ScrupleRail,
 } from '@scruple-marketplace/shared';
 import { useMarketplace } from '../state/MarketplaceContext';
 import { MediaUploader } from './MediaUploader';
@@ -34,6 +35,7 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
   const [shippingOrigin, setShippingOrigin] = useState('');
   const [responseTime, setResponseTime] = useState('');
   const [website, setWebsite] = useState('');
+  const [acceptedRails, setAcceptedRails] = useState<ScrupleRail[]>(['xsl-ecash', 'xsl-l1']);
   const [ecashMints, setEcashMints] = useState<string[]>([FALLBACK_DEFAULT_MINT]);
   const [mintInput, setMintInput] = useState('');
   const [shippingPolicy, setShippingPolicy] = useState('');
@@ -62,6 +64,11 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
     setShippingOrigin(initialStall?.shippingOrigin ?? '');
     setResponseTime(initialStall?.responseTime ?? '');
     setWebsite(initialStall?.website ?? '');
+    setAcceptedRails(
+      initialStall?.acceptedRails?.length
+        ? [...initialStall.acceptedRails]
+        : ['xsl-ecash', 'xsl-l1'],
+    );
     setEcashMints(
       initialStall?.ecashMints?.length
         ? [...initialStall.ecashMints]
@@ -86,6 +93,17 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
   }, [open]);
 
   if (!open) return null;
+
+  const toggleRail = (rail: ScrupleRail) => {
+    setAcceptedRails((prev) => {
+      if (prev.includes(rail)) {
+        if (prev.length <= 1) return prev;
+        return prev.filter((r) => r !== rail);
+      }
+      const next = [...prev, rail];
+      return (['xsl-ecash', 'xsl-l1'] as const).filter((r) => next.includes(r));
+    });
+  };
 
   const handleAddMint = () => {
     const clean = mintInput.trim().replace(/\/+$/, '');
@@ -118,9 +136,9 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
       shippingOrigin: shippingOrigin.trim() || null,
       responseTime: responseTime.trim() || null,
       website: website.trim() || null,
-      acceptedRails: ['xsl-ecash'],
+      acceptedRails,
       xslAddress: null,
-      ecashMints,
+      ecashMints: acceptedRails.includes('xsl-ecash') ? ecashMints : [],
       shippingPolicy: shippingPolicy.trim() || null,
       returnPolicy: returnPolicy.trim() || null,
     };
@@ -303,87 +321,153 @@ export const StallSettingsModal: React.FC<StallSettingsModalProps> = ({
               />
             </div>
 
-            {/* Scruple eCash Payment Settings */}
+            {/* Scruple Payment Methods */}
             <div
               className="panel"
               style={{ padding: '1rem', background: 'var(--paper)', marginBottom: '1rem' }}
             >
               <div className="eyebrow" style={{ marginBottom: '0.65rem' }}>
-                SCRUPLE ECASH PAYMENTS
+                ACCEPTED SCRUPLE PAYMENT METHODS
               </div>
 
-              <div className="callout callout-olive" style={{ marginBottom: '0.85rem', fontSize: '0.88rem' }}>
-                Buyers send encrypted eCash tokens directly to you inside your{' '}
-                <strong>Orders</strong> inbox — scan the QR or copy the token into your wallet to
-                claim.
-              </div>
-
-              <div className="field-group" style={{ marginBottom: 0 }}>
-                <label htmlFor="stall-mint-input" className="field-label">
-                  ACCEPTED ECASH MINTS
-                </label>
-                <div style={{ display: 'flex', gap: '0.45rem' }}>
-                  <input
-                    id="stall-mint-input"
-                    type="url"
-                    className="input input-mono"
-                    placeholder="https://scruple.grownostr.org"
-                    value={mintInput}
-                    onChange={(e) => setMintInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        handleAddMint();
-                      }
-                    }}
-                  />
+              <div className="field-group">
+                <span className="field-label">PAYMENT OPTIONS *</span>
+                <div className="rail-toggle-grid">
                   <button
                     type="button"
-                    className="btn btn-xs btn-subtle"
-                    onClick={handleAddMint}
-                    disabled={!mintInput.trim()}
+                    className={`rail-toggle-btn${acceptedRails.includes('xsl-ecash') ? ' selected' : ''}`}
+                    aria-pressed={acceptedRails.includes('xsl-ecash')}
+                    onClick={() => toggleRail('xsl-ecash')}
                   >
-                    + ADD MINT
+                    <span>
+                      SCRUPLE ECASH
+                      <span
+                        className="mono-micro muted"
+                        style={{ display: 'block', marginTop: '0.15rem' }}
+                      >
+                        Instant private tokens
+                      </span>
+                    </span>
+                    <span className="mono-micro">
+                      {acceptedRails.includes('xsl-ecash') ? 'ENABLED ✓' : 'OFF'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`rail-toggle-btn${acceptedRails.includes('xsl-l1') ? ' selected' : ''}`}
+                    aria-pressed={acceptedRails.includes('xsl-l1')}
+                    onClick={() => toggleRail('xsl-l1')}
+                  >
+                    <span>
+                      ON-CHAIN XSL
+                      <span
+                        className="mono-micro muted"
+                        style={{ display: 'block', marginTop: '0.15rem' }}
+                      >
+                        Fresh address per order
+                      </span>
+                    </span>
+                    <span className="mono-micro">
+                      {acceptedRails.includes('xsl-l1') ? 'ENABLED ✓' : 'OFF'}
+                    </span>
                   </button>
                 </div>
+              </div>
 
-                {ecashMints.length > 0 && (
+              {acceptedRails.includes('xsl-l1') && (
+                <div
+                  className="callout callout-olive"
+                  style={{
+                    marginBottom: acceptedRails.includes('xsl-ecash') ? '0.85rem' : 0,
+                    fontSize: '0.88rem',
+                  }}
+                >
+                  <strong>Privacy-first on-chain flow:</strong> No static address is published on
+                  your storefront. When a buyer places an on-chain order, they wait for you to
+                  provide a fresh Scruple receive address privately inside your{' '}
+                  <strong>Orders</strong> inbox.
+                </div>
+              )}
+
+              {acceptedRails.includes('xsl-ecash') && (
+                <>
                   <div
-                    style={{
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: '0.35rem',
-                      marginTop: '0.6rem',
-                    }}
+                    className="callout callout-olive"
+                    style={{ marginBottom: '0.85rem', fontSize: '0.88rem' }}
                   >
-                    {ecashMints.map((url) => (
+                    <strong>Scruple eCash:</strong> Buyers send encrypted eCash tokens directly to
+                    you inside your <strong>Orders</strong> inbox — scan the QR or copy the token
+                    into your wallet to claim.
+                  </div>
+
+                  <div className="field-group" style={{ marginBottom: 0 }}>
+                    <label htmlFor="stall-mint-input" className="field-label">
+                      ACCEPTED ECASH MINTS
+                    </label>
+                    <div style={{ display: 'flex', gap: '0.45rem' }}>
+                      <input
+                        id="stall-mint-input"
+                        type="url"
+                        className="input input-mono"
+                        placeholder="https://scruple.grownostr.org"
+                        value={mintInput}
+                        onChange={(e) => setMintInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddMint();
+                          }
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn btn-xs btn-subtle"
+                        onClick={handleAddMint}
+                        disabled={!mintInput.trim()}
+                      >
+                        + ADD MINT
+                      </button>
+                    </div>
+
+                    {ecashMints.length > 0 && (
                       <div
-                        key={url}
                         style={{
                           display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          gap: '0.5rem',
-                          padding: '0.42rem 0.65rem',
-                          border: '1px solid var(--line)',
-                          background: 'var(--paper-hi)',
+                          flexDirection: 'column',
+                          gap: '0.35rem',
+                          marginTop: '0.6rem',
                         }}
                       >
-                        <code className="mono" style={{ fontSize: '0.74rem', wordBreak: 'break-all' }}>
-                          {url}
-                        </code>
-                        <button
-                          type="button"
-                          className="btn btn-xs btn-ghost"
-                          onClick={() => removeMint(url)}
-                        >
-                          REMOVE
-                        </button>
+                        {ecashMints.map((url) => (
+                          <div
+                            key={url}
+                            style={{
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'space-between',
+                              gap: '0.5rem',
+                              padding: '0.42rem 0.65rem',
+                              border: '1px solid var(--line)',
+                              background: 'var(--paper-hi)',
+                            }}
+                          >
+                            <code className="mono" style={{ fontSize: '0.74rem', wordBreak: 'break-all' }}>
+                              {url}
+                            </code>
+                            <button
+                              type="button"
+                              className="btn btn-xs btn-ghost"
+                              onClick={() => removeMint(url)}
+                            >
+                              REMOVE
+                            </button>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
                   </div>
-                )}
-              </div>
+                </>
+              )}
             </div>
 
             <div className="form-grid-2">

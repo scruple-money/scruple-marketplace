@@ -46,11 +46,11 @@ const TYPE_SEO_TITLE: Record<'physical' | 'digital' | 'service', string> = {
 
 const TYPE_SEO_DESCRIPTION: Record<'physical' | 'digital' | 'service', string> = {
   physical:
-    'Shop physical goods paid directly with Scruple eCash. Encrypted shipping checkout and verified buyer reviews.',
+    'Shop physical goods paid directly with Scruple eCash or on-chain XSL. Encrypted shipping checkout and verified buyer reviews.',
   digital:
-    'Browse digital products and downloads paid directly with Scruple eCash for instant delivery.',
+    'Browse digital products and downloads paid directly with Scruple eCash or on-chain XSL.',
   service:
-    'Hire fixed-price services paid directly with Scruple eCash. Clear deliverables, direct payments, and verified reviews.',
+    'Hire fixed-price services paid directly with Scruple eCash or on-chain XSL. Clear deliverables, direct payments, and verified reviews.',
 };
 
 export const BrowsePage: React.FC<{
@@ -179,7 +179,7 @@ export const BrowsePage: React.FC<{
     if (trimmedQ) {
       return {
         title: `"${trimmedQ}" — Search Results | ${SITE_NAME}`,
-        description: `Search results for "${trimmedQ}" on ${SITE_NAME}. Buy physical goods, digital products, and fixed-price services directly with Scruple eCash.`,
+        description: `Search results for "${trimmedQ}" on ${SITE_NAME}. Buy physical goods, digital products, and fixed-price services directly with Scruple eCash or on-chain XSL.`,
         canonicalPath,
       };
     }
@@ -187,7 +187,7 @@ export const BrowsePage: React.FC<{
     if (activeCat) {
       return {
         title: `${activeCat.name} — ${SITE_NAME}`,
-        description: `${activeCat.description} Buy and sell directly with Scruple eCash on ${SITE_NAME}.`,
+        description: `${activeCat.description} Buy and sell directly with Scruple on ${SITE_NAME}.`,
         canonicalPath,
       };
     }
@@ -203,7 +203,7 @@ export const BrowsePage: React.FC<{
     if (filters.tag) {
       return {
         title: `#${filters.tag} — ${SITE_NAME}`,
-        description: `Browse #${filters.tag} listings on ${SITE_NAME}. Buy and sell goods and services directly with Scruple eCash.`,
+        description: `Browse #${filters.tag} listings on ${SITE_NAME}. Buy and sell goods and services directly with Scruple.`,
         canonicalPath,
       };
     }
@@ -398,6 +398,7 @@ export const BrowsePage: React.FC<{
           query: queryText,
           listingType: filters.listingType,
           category: filters.category,
+          rail: filters.rail,
           minGrains,
           maxGrains,
           minRating: filters.minRating,
@@ -414,6 +415,7 @@ export const BrowsePage: React.FC<{
     let count = 0;
     if (filters.listingType !== 'all') count += 1;
     if (filters.category !== 'all') count += 1;
+    if (filters.rail !== 'all') count += 1;
     if (filters.minXsl.trim() || filters.maxXsl.trim()) count += 1;
     if (filters.minRating !== null) count += 1;
     if (filters.inStockOnly) count += 1;
@@ -464,8 +466,8 @@ export const BrowsePage: React.FC<{
               </h1>
               <p className="mkt-hero-lede">
                 Browse physical goods, digital products, and fixed-price services paid directly with{' '}
-                {SCRUPLE_SYMBOL} Scruple eCash. Private encrypted checkout, instant direct payments,
-                and verified reviews.
+                {SCRUPLE_SYMBOL} Scruple eCash or on-chain XSL. Private encrypted checkout, direct
+                payments, and verified reviews.
               </p>
             </div>
 
@@ -725,6 +727,15 @@ export const BrowsePage: React.FC<{
                       onClick={() => setFilters({ ...filters, category: 'all' })}
                     >
                       {getCategoryBySlug(filters.category)?.name ?? filters.category} ×
+                    </button>
+                  )}
+                  {filters.rail !== 'all' && (
+                    <button
+                      type="button"
+                      className="badge badge-neutral"
+                      onClick={() => setFilters({ ...filters, rail: 'all' })}
+                    >
+                      {filters.rail === 'xsl-l1' ? 'ON-CHAIN XSL' : 'SCRUPLE ECASH'} ×
                     </button>
                   )}
                   {(filters.minXsl.trim() || filters.maxXsl.trim()) && (

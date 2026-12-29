@@ -11,6 +11,7 @@ import {
   buildReviewReplyTemplate,
   buildReviewTemplate,
   buildStallTemplate,
+  formatAddressBech32m,
   listingAddressTag,
   NOSTR_KINDS,
   pubkeyToNpub,
@@ -852,57 +853,109 @@ describe('@scruple-marketplace/relay', () => {
     });
     expect((await mClient.publish(badListing))[2]).toBe(false);
 
-    // L1 payment rail strictly rejected at relay gate for both listings (30402) and stalls (30017)
+    // Both xsl-l1 and dual-rail listings & stalls are accepted at relay gate
     const l1Listing = merchant.sign({
       kind: NOSTR_KINDS.LISTING,
       created_at: Math.floor(Date.now() / 1000),
       tags: [
-        ['d', 'l1-rejected-listing'],
-        ['title', 'Layer 1 Listing Attempt'],
+        ['d', 'l1-accepted-listing'],
+        ['title', 'On-Chain Listing'],
         ['price', '5', 'XSL'],
         ['price_grains', '500000000'],
         ['type', 'physical'],
         ['category', 'hardware-electronics'],
         ['rail', 'xsl-l1'],
       ],
-      content: 'Attempting L1 settlement.',
+      content: 'On-chain settlement via per-order address.',
     });
     const l1ListingRes = await mClient.publish(l1Listing);
-    expect(l1ListingRes[2]).toBe(false);
-    expect(l1ListingRes[3]).toBe('invalid: Scruple Marketplace accepts eCash (xsl-ecash) only');
+    expect(l1ListingRes[2]).toBe(true);
 
     const dualRailListing = merchant.sign({
       kind: NOSTR_KINDS.LISTING,
       created_at: Math.floor(Date.now() / 1000),
       tags: [
-        ['d', 'dual-rejected-listing'],
-        ['title', 'Dual Rail Listing Attempt'],
+        ['d', 'dual-accepted-listing'],
+        ['title', 'Dual Rail Listing'],
         ['price', '5', 'XSL'],
         ['price_grains', '500000000'],
         ['type', 'physical'],
         ['category', 'hardware-electronics'],
-        ['rail', 'xsl-l1'],
         ['rail', 'xsl-ecash'],
+        ['rail', 'xsl-l1'],
       ],
-      content: 'Attempting dual rail settlement.',
+      content: 'Accepts eCash or on-chain.',
     });
     const dualRes = await mClient.publish(dualRailListing);
-    expect(dualRes[2]).toBe(false);
-    expect(dualRes[3]).toBe('invalid: Scruple Marketplace accepts eCash (xsl-ecash) only');
+    expect(dualRes[2]).toBe(true);
 
     const l1Stall = merchant.sign({
       kind: NOSTR_KINDS.MERCHANT_STALL,
       created_at: Math.floor(Date.now() / 1000),
       tags: [
         ['d', 'l1-stall'],
-        ['name', 'Layer 1 Stall'],
+        ['name', 'On-Chain Stall'],
         ['rail', 'xsl-l1'],
       ],
-      content: 'Attempting L1 stall.',
+      content: 'Accepts on-chain with per-order addresses.',
     });
     const l1StallRes = await mClient.publish(l1Stall);
-    expect(l1StallRes[2]).toBe(false);
-    expect(l1StallRes[3]).toBe('invalid: Scruple Marketplace accepts eCash (xsl-ecash) only');
+    expect(l1StallRes[2]).toBe(true);
+
+    // Unsupported payment rail rejected at relay gate
+    const badRailListing = merchant.sign({
+      kind: NOSTR_KINDS.LISTING,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['d', 'bad-rail-listing'],
+        ['title', 'Bad Rail Listing'],
+        ['price', '5', 'XSL'],
+        ['price_grains', '500000000'],
+        ['type', 'physical'],
+        ['category', 'hardware-electronics'],
+        ['rail', 'btc-ln'],
+      ],
+      content: 'Unsupported rail.',
+    });
+    const badRailRes = await mClient.publish(badRailListing);
+    expect(badRailRes[2]).toBe(false);
+    expect(badRailRes[3]).toContain('unsupported payment rail');
+
+    // Static xsl_address tags strictly rejected on both stalls (30017) & listings (30402) to prevent address reuse
+    const staticAddr = formatAddressBech32m('mainnet', 1, '55'.repeat(32))!;
+    const staticAddrListing = merchant.sign({
+      kind: NOSTR_KINDS.LISTING,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['d', 'static-addr-listing'],
+        ['title', 'Static Address Listing'],
+        ['price', '5', 'XSL'],
+        ['price_grains', '500000000'],
+        ['type', 'physical'],
+        ['category', 'hardware-electronics'],
+        ['rail', 'xsl-l1'],
+        ['xsl_address', staticAddr],
+      ],
+      content: 'Attempting to publish static address.',
+    });
+    const staticAddrListingRes = await mClient.publish(staticAddrListing);
+    expect(staticAddrListingRes[2]).toBe(false);
+    expect(staticAddrListingRes[3]).toContain('static xsl_address');
+
+    const staticAddrStall = merchant.sign({
+      kind: NOSTR_KINDS.MERCHANT_STALL,
+      created_at: Math.floor(Date.now() / 1000),
+      tags: [
+        ['d', 'static-addr-stall'],
+        ['name', 'Static Address Stall'],
+        ['rail', 'xsl-l1'],
+        ['xsl_address', staticAddr],
+      ],
+      content: 'Attempting static address on stall.',
+    });
+    const staticAddrStallRes = await mClient.publish(staticAddrStall);
+    expect(staticAddrStallRes[2]).toBe(false);
+    expect(staticAddrStallRes[3]).toContain('static xsl_address');
 
     // Valid kind: 30403 privacy-preserving receipt accepted
     const cleanReceipt = buyer.sign(

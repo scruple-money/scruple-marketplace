@@ -730,10 +730,10 @@ describe('createMarketplaceServer full HTTP + Relay + Blossom + SPA integration'
     expect(randomxEvents.length).toBe(1);
     const parsedListing = parseListingEvent(randomxEvents[0]!);
     expect(parsedListing?.slug).toBe('randomx-mining-rig-frame');
-    expect(parsedListing?.acceptedRails).toEqual(['xsl-ecash']);
+    expect(parsedListing?.acceptedRails).toEqual(['xsl-ecash', 'xsl-l1']);
     expect(parsedListing?.images[0]).toMatch(/^\/media\/[0-9a-f]{64}\.png$/);
 
-    // Verify all 12 approved seeded listings are eCash-only and span 12 distinct categories
+    // Verify all 12 approved seeded listings span 12 distinct categories, support both rails across the catalog, and NEVER publish a static xslAddress
     const allSeededListings = await new Promise<NostrEvent[]>((resolveReq, rejectReq) => {
       const ws = new WebSocket(`ws://127.0.0.1:${server.port}/ws`);
       const events: NostrEvent[] = [];
@@ -753,12 +753,18 @@ describe('createMarketplaceServer full HTTP + Relay + Blossom + SPA integration'
     });
     expect(allSeededListings.length).toBe(12);
     const seededCategories = new Set<string>();
+    let hasEcashListing = false;
+    let hasOnChainListing = false;
     for (const ev of allSeededListings) {
       const parsed = parseListingEvent(ev)!;
-      expect(parsed.acceptedRails).toEqual(['xsl-ecash']);
+      expect(parsed.acceptedRails.length).toBeGreaterThanOrEqual(1);
+      if (parsed.acceptedRails.includes('xsl-ecash')) hasEcashListing = true;
+      if (parsed.acceptedRails.includes('xsl-l1')) hasOnChainListing = true;
       expect(parsed.xslAddress).toBeNull();
       seededCategories.add(parsed.category);
     }
+    expect(hasEcashListing).toBe(true);
+    expect(hasOnChainListing).toBe(true);
     expect(seededCategories.size).toBe(12);
 
     // Seeded Blossom PNG served live over HTTP /media/<sha256>.png

@@ -54,7 +54,7 @@ function listingToInputWithStatus(
     listingType: listing.listingType,
     category: listing.category,
     priceGrains: listing.priceGrains,
-    acceptedRails: ['xsl-ecash'],
+    acceptedRails: listing.acceptedRails,
     status: nextStatus,
     stock: listing.stock,
     condition: listing.condition,
@@ -115,7 +115,7 @@ export const MerchantDashboardPage: React.FC<{
   usePageSeo({
     title: 'Sell on Scruple Marketplace — List Products & Services',
     description:
-      'Create your storefront and list physical goods, digital downloads, or fixed-price services paid directly in Scruple eCash.',
+      'Create your storefront and list physical goods, digital downloads, or fixed-price services paid directly in Scruple eCash or on-chain XSL.',
     canonicalPath: sellPath(),
     robots: 'index, follow',
     ogType: 'website',
@@ -260,7 +260,7 @@ export const MerchantDashboardPage: React.FC<{
             headingAs="h1"
             eyebrow="04 · SELLER DASHBOARD"
             title="Open your Scruple storefront"
-            description="Sign in to set up your storefront and list physical goods, digital products, or fixed-price services paid directly in Scruple eCash."
+            description="Sign in to set up your storefront and list physical goods, digital products, or fixed-price services paid directly in Scruple eCash or on-chain XSL."
             actionLabel="SIGN IN →"
             onAction={openAuthModal}
           />
@@ -562,14 +562,19 @@ export const MerchantDashboardPage: React.FC<{
               <div className="mono-micro muted" style={{ marginTop: '0.2rem' }}>
                 {myStall ? (
                   <>
-                    SCRUPLE ECASH
-                    {myStall.ecashMints.length > 0
+                    {myStall.acceptedRails.includes('xsl-ecash') &&
+                    myStall.acceptedRails.includes('xsl-l1')
+                      ? 'SCRUPLE ECASH & ON-CHAIN XSL'
+                      : myStall.acceptedRails.includes('xsl-l1')
+                        ? 'ON-CHAIN XSL (FRESH ADDRESS PER ORDER)'
+                        : 'SCRUPLE ECASH'}
+                    {myStall.acceptedRails.includes('xsl-ecash') && myStall.ecashMints.length > 0
                       ? ` · ${myStall.ecashMints.length} ACCEPTED ${myStall.ecashMints.length === 1 ? 'MINT' : 'MINTS'}`
                       : ''}
                     {myStall.location ? ` · ${myStall.location}` : ''}
                   </>
                 ) : (
-                  'Configure your storefront name, accepted eCash mints, and policies.'
+                  'Configure your storefront name, accepted payment methods, and policies.'
                 )}
               </div>
               {stallSubmission?.moderationReason &&

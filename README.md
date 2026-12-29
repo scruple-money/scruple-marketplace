@@ -5,15 +5,15 @@
 [![Node.js 22.13+](https://img.shields.io/badge/node-22.13%2B-339933.svg)](package.json)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](tsconfig.base.json)
 [![Nostr](https://img.shields.io/badge/Nostr-NIP--01%20%7C%2042%20%7C%2050%20%7C%2059%20%7C%2099-8b5cf6.svg)](docs/architecture.md)
-[![Scruple eCash](https://img.shields.io/badge/Scruple-eCash%20Only-a83a1e.svg)](https://scruple.money)
+[![Scruple Payments](https://img.shields.io/badge/Scruple-eCash%20%2B%20On--Chain-a83a1e.svg)](https://scruple.money)
 [![MCP 2025-03-26](https://img.shields.io/badge/MCP-Streamable%20HTTP%20%2Fmcp-4a5434.svg)](#native-streamable-http-mcp-server-mcp)
 [![Non-Custodial](https://img.shields.io/badge/custody-zero%20escrow%20%2F%20non--custodial-17140d.svg)](SECURITY.md)
 
 [Architecture](docs/architecture.md) · [Quickstart](#quickstart-local-development) · [Nostr Protocol](#nostr-protocol-summary) · [Non-Custodial Payments](#non-custodial-payment-flows) · [Moderation & MCP](#native-streamable-http-mcp-server-mcp) · [Deployment](#deployment) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Changelog](CHANGELOG.md) · [License](LICENSE)
 
-**Scruple Marketplace** (`marketplace.scruple.money`) is an open-source, strictly **non-custodial Nostr marketplace** connecting buyers and merchants of physical goods, digital products, and fixed-price services across **30 diverse categories**, settled exclusively peer-to-peer with **Scruple eCash** (`XSL` / `℈`).
+**Scruple Marketplace** (`marketplace.scruple.money`) is an open-source, strictly **non-custodial Nostr marketplace** connecting buyers and merchants of physical goods, digital products, and fixed-price services across **30 diverse categories**, settled peer-to-peer with **Scruple eCash** (`xsl-ecash`) and **On-Chain Scruple** (`xsl-l1`, `XSL` / `℈`).
 
-- **eCash-Only, Zero Custody, Zero Platform Fees:** The server holds **no private keys, no user funds, and no wallet state**. Buyers pay merchants directly using unconditional Scruple eCash bearer tokens (`scashA…`, default mainnet mint `https://scruple.grownostr.org`), verified client-side with BLAKE3 integrity checks and enforced across the shared schema and relay write gate.
+- **Dual-Rail Non-Custodial Payments, Zero Platform Fees, No Address Reuse:** The server holds **no private keys, no user funds, and no wallet state**. Buyers pay merchants directly using either **Scruple eCash** bearer tokens (`scashA…`, default mainnet mint `https://scruple.grownostr.org`) or **On-Chain XSL** (`xsl-l1`). To protect privacy and prevent address reuse, public storefronts and listings **never** publish static Scruple addresses — when a buyer places an on-chain order, they wait for the seller to accept and privately supply a fresh receiving address for that order.
 - **30 Diverse Categories & Open-Read Nostr Catalog (`NIP-01 / 09 / 11 / 42 / 50 / 59 / 70 / 99`):** Browse 15 physical goods categories and 15 digital/service categories, run instant full-text search (SQLite FTS5 `NIP-50`), and inspect merchant stalls and reviews with zero paywall and no sign-in required.
 - **End-to-End Encrypted Order Workbench (`NIP-59` + `NIP-17`):** Shipping addresses, project briefs, preferred eCash mint URLs, `scashA…` bearer tokens, tracking numbers, and direct messages travel exclusively inside `NIP-59` gift wraps (`kind: 1059`), isolated strictly to `#p == authed_pubkey` on the relay and never indexed into FTS5.
 - **Mutually Verified Reputation:** Public `kind: 30403` order completion receipts are strictly privacy-preserving (zero amounts, addresses, or txids) and unlock **Verified Purchase** badges on `kind: 30404` reviews only when both buyer and merchant publish matching receipts.
@@ -98,23 +98,28 @@ Open **http://localhost:5173** in your browser:
 | `22242` | Relay Auth | Ephemeral (NIP-42) | Required for all writes and reading `kind: 1059` |
 | `24242` | Blossom Auth | Ephemeral (BUD-11) | Signed media upload & deletion authorization |
 | `27235` | HTTP Auth | Ephemeral (NIP-98) | Zero-password admin & merchant HTTP session verification |
-| `30017` | Merchant Stall | Addressable (`d`), Public | Storefront info, policies & accepted eCash mints (`xsl-ecash` only) |
-| `30402` | Listing (NIP-99) | Addressable (`d`), **Pre-Moderated** | Physical goods, digital products & fixed services across 30 categories priced in exact `price_grains` (`xsl-ecash` only) |
+| `30017` | Merchant Stall | Addressable (`d`), Public | Storefront info, policies, accepted payment rails (`xsl-ecash`, `xsl-l1`) & eCash mints (no static `xsl_address`) |
+| `30402` | Listing (NIP-99) | Addressable (`d`), **Pre-Moderated** | Physical goods, digital products & fixed services across 30 categories priced in exact `price_grains` (`xsl-ecash`, `xsl-l1`; no static `xsl_address`) |
 | `30403` | Order Receipt | Addressable (`d`), Public | Privacy-preserving mutual completion proof (**zero amounts, addresses, or txids**) |
 | `30404` | Review / Dispute | Addressable (`d`), Public | 1–5 star rating, sentiment, curated tags & review text |
 | `30405` | Review Reply | Addressable (`d`), Public | Merchant public response to a buyer review |
 
 ---
 
-## Non-Custodial Payment Flow (Scruple eCash Only)
+## Non-Custodial Payment Flows
 
-Scruple Marketplace settles **exclusively in Scruple eCash** (`xsl-ecash`) using atomic **grains** (`1 XSL` = `1 ℈` = `100,000,000 grains`):
+Scruple Marketplace settles peer-to-peer in **Scruple eCash** (`xsl-ecash`) and **On-Chain Scruple** (`xsl-l1`) using atomic **grains** (`1 XSL` = `1 ℈` = `100,000,000 grains`):
 
-1. **Merchant Accepts Order:** The merchant accepts the encrypted order (`order_accepted`) and confirms their preferred eCash mint URL(s) (default mainnet mint `https://scruple.grownostr.org`).
-2. **Buyer Sends Bearer Token:** The buyer exports an unconditional bearer `scashA…` token using `scruple-cash send` and sends it encrypted inside the private `payment_sent` step. The shared protocol validates the 4-byte BLAKE3 checksum, bearer status (`validateBearerScashToken`), note count, and total grain value locally without exposing secrets to the relay.
+### 1. Scruple eCash (`xsl-ecash`)
+1. **Merchant Accepts Order:** The merchant accepts the encrypted order (`order_accepted`) and confirms their preferred eCash mint URL(s) (default mainnet mint `https://scruple.grownostr.org`, matched by verified SIP-0002 `federation_id` across guardians).
+2. **Buyer Sends Bearer Token:** The buyer exports an unconditional bearer `scashA…` token using `scruple-cash send` and sends it encrypted inside the private `payment_sent` step.
 3. **Merchant Claims Immediately:** The merchant claims the token directly into their own wallet via QR code or `scruple-cash receive <token>` (swap-on-receipt) and marks payment confirmed.
 
-Relay and shared schema validation reject any `kind: 30402` listing, `kind: 30017` stall, or `kind: 1420` order step specifying `xsl-l1` or any non-eCash payment rail.
+### 2. On-Chain Scruple (`xsl-l1`) — Per-Order Fresh Address Privacy Flow
+1. **Buyer Places Order & Waits for Address:** No static Scruple address is ever published on public storefronts or listings (enforced by both shared validation and the relay write gate). The buyer places an encrypted `xsl-l1` order (`order_created`) and waits for the seller.
+2. **Seller Provides Fresh Per-Order Address:** When accepting (`order_accepted`), the seller supplies a fresh, unused Scruple receive address (`paymentAddress`) privately for that order. The client warns locally if the address was already used on another order.
+3. **Buyer Pays & Submits Proof:** The buyer scans the BIP-21 payment QR (`scruple:<address>?amount=<xsl>&label=<orderId>`) or pays from their wallet, then submits the 64-character `txid` inside the encrypted `payment_sent` step.
+4. **Read-Only On-Chain Verification:** Either party can opt-in verify the transaction via `GET /api/chain/tx/:txid` (checking confirmations, double-spend proofs, and exact output match to the seller's per-order address) before the seller confirms payment and fulfills.
 
 ---
 

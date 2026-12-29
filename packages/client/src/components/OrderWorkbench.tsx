@@ -2,17 +2,26 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   buildScrupleCashReceiveCommand,
   buildScrupleCashSendCommand,
+  buildScrupleUri,
   evaluateTokenMintMatch,
   extractScashToken,
+  formatGrains,
+  formatGrainsAsXsl,
   formatGrainsWithXsl,
   formatPriceXsl,
+  isBelowL1DustFloor,
+  isHex64,
   isValidMediaUrl,
   isValidMintUrl,
   normalizeMintUrl,
+  parseScrupleAddress,
   SCRUPLE_SYMBOL,
   summarizeScashToken,
   truncateNpub,
   validateBearerScashToken,
+  validateScrupleAddress,
+  type ChainAddressCheckResponse,
+  type ChainTxVerificationResponse,
   type DerivedOrder,
   type ListingType,
   type MintInfoResponse,
@@ -22,6 +31,8 @@ import {
 import { isSafeHttpLink } from '../lib/content';
 import {
   copyToClipboard,
+  explorerAddressUrl,
+  explorerTxUrl,
   formatExactTimestamp,
   formatRelativeTime,
   truncateMiddle,
@@ -90,16 +101,16 @@ function formatMintHost(url: string): string {
   }
 }
 
-function stepTypeLabel(type: OrderTimelineEntry['payload']['type']): string {
-  switch (type) {
+function stepTypeLabel(payload: OrderTimelineEntry['payload']): string {
+  switch (payload.type) {
     case 'order_created':
       return 'ORDER REQUESTED';
     case 'order_accepted':
-      return 'ORDER ACCEPTED';
+      return payload.paymentAddress ? 'ACCEPTED · ADDRESS SENT' : 'ORDER ACCEPTED';
     case 'order_declined':
       return 'ORDER DECLINED';
     case 'payment_sent':
-      return 'ECASH SENT';
+      return payload.rail === 'xsl-l1' ? 'ON-CHAIN PAYMENT SENT' : 'ECASH SENT';
     case 'payment_confirmed':
       return 'PAYMENT CONFIRMED';
     case 'order_fulfilled':
@@ -121,9 +132,12 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   const { pubkey } = useAuth();
   const {
     config,
+    orders = [],
     reviews,
     sendOrderStep,
     publishOrderReceipt,
+    verifyChainTx,
+    checkChainAddress,
     getListingByAddress,
     getStall,
     isOrderVerified,
@@ -217,6 +231,8 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     config.defaultEcashMints,
   ]);
 
+  // Always starts empty for on-chain orders so sellers supply a fresh per-order receive address
+  const [acceptAddress, setAcceptAddress] = useState('');
   const [acceptMintUrl, setAcceptMintUrl] = useState(suggestedMints[0] ?? FALLBACK_DEFAULT_MINT);
   const [acceptEta, setAcceptEta] = useState(listing?.turnaround ?? '');
   const acceptTouchedRef = useRef({ mint: false, eta: false });
@@ -224,9 +240,20 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   const [declineOpen, setDeclineOpen] = useState(false);
   const [declineReason, setDeclineReason] = useState('');
 
-  // Buyer eCash Payment state
+  // Buyer Payment state (On-Chain XSL + Scruple eCash)
+  const [l1Txid, setL1Txid] = useState('');
   const [ecashTokenInput, setEcashTokenInput] = useState('');
   const [paymentNote, setPaymentNote] = useState('');
+
+  // Read-Only On-Chain Verification state (opt-in on click)
+  const [verifyingChain, setVerifyingChain] = useState(false);
+  const [chainResult, setChainResult] = useState<ChainTxVerificationResponse | null>(null);
+  const [chainError, setChainError] = useState<string | null>(null);
+  const [checkingAddress, setCheckingAddress] = useState(false);
+  const [addressCheckResult, setAddressCheckResult] = useState<ChainAddressCheckResponse | null>(
+    null,
+  );
+  const [addressCheckError, setAddressCheckError] = useState<string | null>(null);
 
   // Merchant Confirm Payment state
   const [confirmPayNote, setConfirmPayNote] = useState('');
@@ -248,8 +275,9 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   // Private Order Note composer state
   const [noteText, setNoteText] = useState('');
 
-  // Resolve SIP-0002 federation_id & guardian lists for the accepted mints via `/api/mint/info`
+  // Resolve SIP-0002 federation_id & guardian lists for eCash orders via `/api/mint/info`
   const mintsToResolve = useMemo(() => {
+    if (order.rail !== 'xsl-ecash') return [];
     const urls = [...acceptedMints];
     if (
       order.status === 'requested' &&
@@ -259,7 +287,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
       urls.push(acceptMintUrl.trim());
     }
     return urls;
-  }, [acceptedMints, order.status, order.viewerRole, acceptMintUrl]);
+  }, [acceptedMints, order.rail, order.status, order.viewerRole, acceptMintUrl]);
 
   const { resolvedMints } = useResolvedMints(mintsToResolve);
 
@@ -289,14 +317,22 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   useEffect(() => {
     setActionError(null);
     setBusyAction(null);
+    setAcceptAddress('');
     setAcceptMintUrl(suggestedMints[0] ?? FALLBACK_DEFAULT_MINT);
     setAcceptEta(listing?.turnaround ?? '');
     acceptTouchedRef.current = { mint: false, eta: false };
     setAcceptNote('');
     setDeclineOpen(false);
     setDeclineReason('');
+    setL1Txid('');
     setEcashTokenInput('');
     setPaymentNote('');
+    setVerifyingChain(false);
+    setChainResult(null);
+    setChainError(null);
+    setCheckingAddress(false);
+    setAddressCheckResult(null);
+    setAddressCheckError(null);
     setConfirmPayNote('');
     setCarrier('');
     setTrackingNumber('');
@@ -309,6 +345,17 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     setNoteText('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [order.orderId]);
+
+  // Clear stale chain check if paymentTxid or receiving address changes
+  useEffect(() => {
+    setChainResult(null);
+    setChainError(null);
+  }, [order.paymentTxid]);
+
+  useEffect(() => {
+    setAddressCheckResult(null);
+    setAddressCheckError(null);
+  }, [order.merchantPaymentAddress]);
 
   // Backfill default mint URL / turnaround only if user has not edited them yet
   useEffect(() => {
@@ -328,6 +375,58 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     e.preventDefault();
     onNavigate(path);
   };
+
+  // Real-time local validation for Seller's fresh per-order Scruple receiving address
+  const acceptAddressCheck = useMemo(() => {
+    if (!acceptAddress.trim()) return null;
+    return validateScrupleAddress(acceptAddress.trim(), config.scrupleNetwork);
+  }, [acceptAddress, config.scrupleNetwork]);
+
+  // Local 100%-client-side reuse detection across the seller's decrypted orders (zero server leak)
+  const reusedAddressOrder = useMemo(() => {
+    if (!acceptAddressCheck?.ok) return null;
+    const candidateHash = acceptAddressCheck.parsed.addrHash.toLowerCase();
+    for (const other of orders) {
+      if (other.orderId === order.orderId || !other.merchantPaymentAddress) continue;
+      const parsedOther = parseScrupleAddress(other.merchantPaymentAddress);
+      if (parsedOther.ok && parsedOther.addrHash.toLowerCase() === candidateHash) {
+        return other;
+      }
+    }
+    return null;
+  }, [acceptAddressCheck, orders, order.orderId]);
+
+  // Strictly use the per-order address supplied by the seller in `order_accepted` (never a static fallback)
+  const expectedL1Address = order.merchantPaymentAddress;
+
+  // Automatic Output Match check for read-only on-chain verification
+  const chainOutputMatch = useMemo(() => {
+    if (!chainResult || !chainResult.found || !expectedL1Address) return null;
+    const parsedExpected = parseScrupleAddress(expectedL1Address);
+    if (!parsedExpected.ok) return null;
+    const expectedHash = parsedExpected.addrHash.toLowerCase();
+    const expectedBech32 = parsedExpected.address.toLowerCase();
+
+    let matchedGrains = 0;
+    let matchedOutputs = 0;
+    for (const out of chainResult.outputs) {
+      const hashMatches = out.addrHash && out.addrHash.toLowerCase() === expectedHash;
+      const addrMatches =
+        out.address && out.address.trim().toLowerCase() === expectedBech32;
+      if (hashMatches || addrMatches) {
+        matchedGrains += out.amountGrains;
+        matchedOutputs += 1;
+      }
+    }
+
+    return {
+      expectedAddress: expectedL1Address,
+      matchedGrains,
+      matchedOutputs,
+      meetsTotal: matchedGrains >= order.totalGrains,
+      shortfallGrains: Math.max(0, order.totalGrains - matchedGrains),
+    };
+  }, [chainResult, expectedL1Address, order.totalGrains]);
 
   // Real-time local eCash token inspection for buyer paste box (token stays 100% client-side;
   // mint federation matching compares token.fedId against verified `/api/mint/info` federation IDs)
@@ -421,6 +520,25 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   const handleAcceptOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     setActionError(null);
+    if (order.rail === 'xsl-l1') {
+      const check = validateScrupleAddress(acceptAddress.trim(), config.scrupleNetwork);
+      if (!check.ok) {
+        setActionError(
+          `Enter a valid ${config.scrupleNetwork} Scruple receive address for this order: ${check.error}`,
+        );
+        return;
+      }
+      await runOrderStep('accept', {
+        type: 'order_accepted',
+        orderId: order.orderId,
+        rail: 'xsl-l1',
+        paymentAddress: check.parsed.address,
+        ...(acceptEta.trim() ? { estimatedFulfillment: acceptEta.trim() } : {}),
+        ...(acceptNote.trim() ? { merchantNote: acceptNote.trim() } : {}),
+      });
+      return;
+    }
+
     const mint = acceptMintUrl.trim().replace(/\/+$/, '');
     if (!isValidMintUrl(mint)) {
       setActionError('Please enter a valid https:// eCash mint URL.');
@@ -446,6 +564,30 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     });
   };
 
+  const handleSendL1Payment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanTxid = l1Txid.trim().toLowerCase();
+    if (!isHex64(cleanTxid)) {
+      setActionError('Transaction ID must be a 64-character hexadecimal string.');
+      return;
+    }
+    await runOrderStep(
+      'send_payment',
+      {
+        type: 'payment_sent',
+        orderId: order.orderId,
+        rail: 'xsl-l1',
+        amountGrains: order.totalGrains,
+        txid: cleanTxid,
+        ...(paymentNote.trim() ? { note: paymentNote.trim() } : {}),
+      },
+      () => {
+        setL1Txid('');
+        setPaymentNote('');
+      },
+    );
+  };
+
   const handleSendEcashPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!ecashInspection || !ecashInspection.valid) {
@@ -469,11 +611,52 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
     );
   };
 
-  const handleConfirmPayment = async () => {
+  const handleVerifyOnChain = async () => {
+    if (!order.paymentTxid) return;
+    setVerifyingChain(true);
+    setChainError(null);
+    try {
+      const res = await verifyChainTx(order.paymentTxid);
+      setChainResult(res);
+    } catch (err) {
+      setChainError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to query Scruple chain explorer right now.',
+      );
+    } finally {
+      setVerifyingChain(false);
+    }
+  };
+
+  const handleCheckAddressOnChain = async () => {
+    if (!expectedL1Address) return;
+    setCheckingAddress(true);
+    setAddressCheckError(null);
+    try {
+      const res = await checkChainAddress(expectedL1Address);
+      setAddressCheckResult(res);
+    } catch (err) {
+      setAddressCheckError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to check this Scruple address on-chain right now.',
+      );
+    } finally {
+      setCheckingAddress(false);
+    }
+  };
+
+  const handleConfirmPayment = async (override?: { txid?: string; confirmations?: number }) => {
+    const effectiveTxid = override?.txid ?? order.paymentTxid ?? undefined;
+    const effectiveConfirmations =
+      override?.confirmations ?? (chainResult?.found ? chainResult.confirmations : undefined);
     await runOrderStep('confirm_payment', {
       type: 'payment_confirmed',
       orderId: order.orderId,
-      rail: 'xsl-ecash',
+      rail: order.rail,
+      ...(effectiveTxid ? { txid: effectiveTxid } : {}),
+      ...(effectiveConfirmations !== undefined ? { confirmations: effectiveConfirmations } : {}),
       ...(confirmPayNote.trim() ? { note: confirmPayNote.trim() } : {}),
     });
   };
@@ -591,7 +774,8 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
   }, [order.paymentEcashToken, config.scrupleNetwork]);
 
   const showPaymentSection = Boolean(
-    order.paymentEcashToken ||
+    order.paymentTxid ||
+      order.paymentEcashToken ||
       order.status === 'payment_sent' ||
       order.status === 'payment_confirmed' ||
       order.status === 'fulfilled' ||
@@ -790,7 +974,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
               }}
             >
               <span className="mono-label">ORDER DETAILS</span>
-              <RailBadges rails={['xsl-ecash']} selectedRail="xsl-ecash" />
+              <RailBadges rails={[order.rail]} selectedRail={order.rail} />
             </div>
             <dl className="ledger-dl">
               <div className="ledger-row">
@@ -931,66 +1115,125 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
               }}
             >
               <span className="mono-label" style={{ color: 'var(--rust)' }}>
-                ACTION REQUIRED · REVIEW &amp; ACCEPT ORDER
+                {order.rail === 'xsl-l1'
+                  ? 'ACTION REQUIRED · ACCEPT & PROVIDE FRESH RECEIVE ADDRESS'
+                  : 'ACTION REQUIRED · REVIEW & ACCEPT ORDER'}
               </span>
-              <RailBadges rails={['xsl-ecash']} selectedRail="xsl-ecash" />
+              <RailBadges rails={[order.rail]} selectedRail={order.rail} />
             </div>
 
             <p style={{ fontSize: '0.88rem', color: 'var(--ink-2)' }}>
-              Confirm the eCash mint you accept below. Once accepted, the buyer will send an
-              encrypted Scruple eCash token right here so you can scan its QR code or copy it into
-              your wallet.
+              {order.rail === 'xsl-l1'
+                ? 'The buyer requested an on-chain XSL payment and is waiting for your receiving address. Generate a fresh Scruple address in your wallet just for this order — never reuse addresses across orders.'
+                : 'Confirm the eCash mint you accept below. Once accepted, the buyer will send an encrypted Scruple eCash token right here so you can scan its QR code or copy it into your wallet.'}
             </p>
 
             <form onSubmit={(e) => void handleAcceptOrder(e)}>
-              <div className="field-group">
-                <label htmlFor={`accept-mint-${order.orderId}`} className="field-label">
-                  ACCEPTED ECASH MINT URL *
-                </label>
-                <input
-                  id={`accept-mint-${order.orderId}`}
-                  type="url"
-                  className="input input-mono"
-                  placeholder="https://scruple.grownostr.org"
-                  value={acceptMintUrl}
-                  onChange={(e) => {
-                    acceptTouchedRef.current.mint = true;
-                    setAcceptMintUrl(e.target.value);
-                  }}
-                  disabled={busyAction !== null}
-                  required
-                />
-                {suggestedMints.length > 0 && (
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.45rem' }}>
-                    {suggestedMints.map((mint) => (
-                      <button
-                        key={mint}
-                        type="button"
-                        className={`filter-pill ${normalizeMintUrl(acceptMintUrl) === normalizeMintUrl(mint) ? 'active' : ''}`}
-                        onClick={() => {
-                          acceptTouchedRef.current.mint = true;
-                          setAcceptMintUrl(mint);
-                        }}
-                        disabled={busyAction !== null}
+              {order.rail === 'xsl-l1' ? (
+                <div className="field-group">
+                  <label htmlFor={`accept-l1-${order.orderId}`} className="field-label">
+                    FRESH SCRUPLE RECEIVE ADDRESS ({config.scrupleNetwork.toUpperCase()}) *
+                  </label>
+                  <input
+                    id={`accept-l1-${order.orderId}`}
+                    type="text"
+                    className="input input-mono"
+                    placeholder={
+                      config.scrupleNetwork === 'testnet'
+                        ? 'txsl1p…'
+                        : config.scrupleNetwork === 'devnet'
+                          ? 'dxsl1p…'
+                          : 'xsl1p…'
+                    }
+                    value={acceptAddress}
+                    onChange={(e) => setAcceptAddress(e.target.value)}
+                    disabled={busyAction !== null}
+                    autoComplete="off"
+                    required
+                  />
+                  <div className="field-hint">
+                    Generate a new unused address in your Scruple wallet for each order. Sent
+                    end-to-end encrypted only to this buyer.
+                  </div>
+                  {acceptAddressCheck && (
+                    <div
+                      className={acceptAddressCheck.ok ? 'mono-micro' : 'field-error'}
+                      style={{
+                        marginTop: '0.35rem',
+                        color: acceptAddressCheck.ok ? 'var(--olive)' : 'var(--rust)',
+                      }}
+                    >
+                      {acceptAddressCheck.ok
+                        ? `✓ VALID ${acceptAddressCheck.parsed.format.toUpperCase()} ADDRESS (${(acceptAddressCheck.parsed.network ?? config.scrupleNetwork).toUpperCase()})`
+                        : acceptAddressCheck.error}
+                    </div>
+                  )}
+                  {reusedAddressOrder && (
+                    <div className="callout callout-gold" role="alert" style={{ marginTop: '0.6rem' }}>
+                      <div
+                        className="mono-micro"
+                        style={{ color: 'var(--gold)', marginBottom: '0.2rem' }}
                       >
-                        {mint}
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {acceptMintInfo?.federationId && (
-                  <div className="field-hint" style={{ color: 'var(--olive)' }}>
-                    {acceptMintInfo.threshold &&
-                    acceptMintInfo.guardiansTotal &&
-                    acceptMintInfo.guardiansTotal > 1
-                      ? `Verified ${acceptMintInfo.threshold}-of-${acceptMintInfo.guardiansTotal} federation (${truncateMiddle(acceptMintInfo.federationId, 12, 8)}) — payments from any of its ${acceptMintInfo.guardiansTotal} guardian URLs will be accepted.`
-                      : `Verified mint federation (${truncateMiddle(acceptMintInfo.federationId, 12, 8)}).`}
-                  </div>
-                )}
-                {acceptMintUrl.trim() && !isValidMintUrl(acceptMintUrl.trim()) && (
-                  <div className="field-error">Enter a valid https:// eCash mint URL.</div>
-                )}
-              </div>
+                        ADDRESS REUSE WARNING · PRIVACY RISK
+                      </div>
+                      You already provided this address on order{' '}
+                      <code className="inline-code">{reusedAddressOrder.orderId}</code> (
+                      {reusedAddressOrder.listingTitle}). Reusing on-chain addresses links your
+                      orders publicly on the blockchain. Please generate a brand-new address in your
+                      Scruple wallet instead.
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="field-group">
+                  <label htmlFor={`accept-mint-${order.orderId}`} className="field-label">
+                    ACCEPTED ECASH MINT URL *
+                  </label>
+                  <input
+                    id={`accept-mint-${order.orderId}`}
+                    type="url"
+                    className="input input-mono"
+                    placeholder="https://scruple.grownostr.org"
+                    value={acceptMintUrl}
+                    onChange={(e) => {
+                      acceptTouchedRef.current.mint = true;
+                      setAcceptMintUrl(e.target.value);
+                    }}
+                    disabled={busyAction !== null}
+                    required
+                  />
+                  {suggestedMints.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.45rem' }}>
+                      {suggestedMints.map((mint) => (
+                        <button
+                          key={mint}
+                          type="button"
+                          className={`filter-pill ${normalizeMintUrl(acceptMintUrl) === normalizeMintUrl(mint) ? 'active' : ''}`}
+                          onClick={() => {
+                            acceptTouchedRef.current.mint = true;
+                            setAcceptMintUrl(mint);
+                          }}
+                          disabled={busyAction !== null}
+                        >
+                          {mint}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {acceptMintInfo?.federationId && (
+                    <div className="field-hint" style={{ color: 'var(--olive)' }}>
+                      {acceptMintInfo.threshold &&
+                      acceptMintInfo.guardiansTotal &&
+                      acceptMintInfo.guardiansTotal > 1
+                        ? `Verified ${acceptMintInfo.threshold}-of-${acceptMintInfo.guardiansTotal} federation (${truncateMiddle(acceptMintInfo.federationId, 12, 8)}) — payments from any of its ${acceptMintInfo.guardiansTotal} guardian URLs will be accepted.`
+                        : `Verified mint federation (${truncateMiddle(acceptMintInfo.federationId, 12, 8)}).`}
+                    </div>
+                  )}
+                  {acceptMintUrl.trim() && !isValidMintUrl(acceptMintUrl.trim()) && (
+                    <div className="field-error">Enter a valid https:// eCash mint URL.</div>
+                  )}
+                </div>
+              )}
 
               <div className="form-grid-2">
                 <div className="field-group">
@@ -1034,11 +1277,18 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 <button
                   type="submit"
                   className="btn btn-olive"
-                  disabled={busyAction !== null}
+                  disabled={
+                    busyAction !== null ||
+                    (order.rail === 'xsl-l1' && !acceptAddressCheck?.ok)
+                  }
                 >
                   {busyAction === 'accept'
                     ? 'ACCEPTING ORDER…'
-                    : 'ACCEPT ORDER & REQUEST ECASH →'}
+                    : order.rail === 'xsl-l1'
+                      ? reusedAddressOrder
+                        ? 'ACCEPT WITH REUSED ADDRESS ANYWAY →'
+                        : 'ACCEPT ORDER & SEND RECEIVE ADDRESS →'
+                      : 'ACCEPT ORDER & REQUEST ECASH →'}
                 </button>
                 <button
                   type="button"
@@ -1093,18 +1343,171 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
         {order.status === 'requested' && order.viewerRole === 'buyer' && (
           <div className="callout callout-gold" role="status">
             <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
-              AWAITING SELLER ACCEPTANCE
+              {order.rail === 'xsl-l1'
+                ? 'AWAITING SELLER RECEIVE ADDRESS'
+                : 'AWAITING SELLER ACCEPTANCE'}
             </div>
-            Your encrypted order request has been sent privately to the seller. Once they accept,
-            direct Scruple eCash payment instructions will appear here.
+            {order.rail === 'xsl-l1'
+              ? 'Your encrypted order request has been sent privately to the seller. Wait for the seller to accept and provide a fresh Scruple receiving address for this order before sending funds — no static address is reused.'
+              : 'Your encrypted order request has been sent privately to the seller. Once they accept, direct Scruple eCash payment instructions will appear here.'}
           </div>
         )}
 
         {/* ============================================================
-            b. BUYER ECASH PAYMENT (status === 'accepted', buyer)
+            b. BUYER PAYMENT (status === 'accepted', buyer)
            ============================================================ */}
         {order.status === 'accepted' && order.viewerRole === 'buyer' && (
-          <section className="receipt" aria-label="Scruple eCash payment instructions">
+          order.rail === 'xsl-l1' ? (
+            <section className="receipt" aria-label="On-chain Scruple payment instructions">
+              <span className="stamp stamp-olive">ON-CHAIN XSL</span>
+              <div className="receipt-header">ACTION REQUIRED · SEND ON-CHAIN SCRUPLE (XSL)</div>
+
+              {expectedL1Address ? (
+                <div
+                  className="ecash-claim-grid"
+                  style={{ alignItems: 'start', marginBottom: '1rem' }}
+                >
+                  <QrCodeBox
+                    value={buildScrupleUri(expectedL1Address, order.totalGrains, order.orderId)}
+                    size={204}
+                    label="SCAN TO PAY ON-CHAIN"
+                    copyText={buildScrupleUri(expectedL1Address, order.totalGrains, order.orderId)}
+                    copyLabel="COPY PAYMENT URI"
+                    caption="Scan with your Scruple wallet or copy the payment URI"
+                  />
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem', minWidth: 0 }}>
+                    <div>
+                      <div className="mono-micro muted" style={{ marginBottom: '0.3rem' }}>
+                        SELLER&apos;S FRESH PER-ORDER RECEIVE ADDRESS
+                      </div>
+                      <div className="qr-uri-bar">
+                        <code className="qr-uri-code" title={expectedL1Address}>
+                          {expectedL1Address}
+                        </code>
+                        <button
+                          type="button"
+                          className="qr-copy-btn"
+                          onClick={() => void flashCopy('payAddr', expectedL1Address)}
+                        >
+                          {copiedKey === 'payAddr' ? 'COPIED ✓' : 'COPY'}
+                        </button>
+                      </div>
+                      <div style={{ marginTop: '0.3rem' }}>
+                        <a
+                          href={explorerAddressUrl(
+                            expectedL1Address,
+                            config.explorerUrl,
+                            config.scrupleNetwork,
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mono-micro"
+                          style={{ color: 'var(--rust-deep)' }}
+                        >
+                          VIEW ADDRESS ON EXPLORER ↗
+                        </a>
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="mono-micro muted" style={{ marginBottom: '0.3rem' }}>
+                        EXACT AMOUNT TO SEND
+                      </div>
+                      <div
+                        className="panel"
+                        style={{
+                          padding: '0.7rem 0.85rem',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.75rem',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <ScrupleAmount grains={order.totalGrains} size="lg" showGrains />
+                        <button
+                          type="button"
+                          className="btn btn-xs btn-subtle"
+                          onClick={() =>
+                            void flashCopy('payAmount', formatGrainsAsXsl(order.totalGrains))
+                          }
+                        >
+                          {copiedKey === 'payAmount' ? 'COPIED ✓' : 'COPY XSL'}
+                        </button>
+                      </div>
+                    </div>
+
+                    {isBelowL1DustFloor(order.totalGrains) && (
+                      <div className="callout callout-gold" style={{ fontSize: '0.86rem', margin: 0 }}>
+                        Note: Total ({formatGrains(order.totalGrains)}) is below Scruple&apos;s
+                        5,000-grain on-chain dust floor.
+                      </div>
+                    )}
+
+                    <div className="callout callout-olive" style={{ fontSize: '0.88rem', margin: 0 }}>
+                      The seller generated this address specifically for your order. Send directly
+                      from your Scruple wallet, then paste your 64-character transaction ID below.
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div className="callout callout-gold" style={{ marginBottom: '1rem' }}>
+                  No receiving address was attached to this order. Ask the seller for a fresh
+                  Scruple address via Private Order Notes below before sending funds.
+                </div>
+              )}
+
+              <form onSubmit={(e) => void handleSendL1Payment(e)}>
+                <div className="field-group">
+                  <label htmlFor={`txid-input-${order.orderId}`} className="field-label">
+                    SCRUPLE TRANSACTION ID (64-CHAR HEX) *
+                  </label>
+                  <input
+                    id={`txid-input-${order.orderId}`}
+                    type="text"
+                    className="input input-mono"
+                    placeholder="64-character hex transaction ID from your Scruple wallet"
+                    value={l1Txid}
+                    onChange={(e) => setL1Txid(e.target.value)}
+                    disabled={busyAction !== null}
+                    required
+                  />
+                  {l1Txid.trim().length > 0 && !isHex64(l1Txid.trim()) && (
+                    <div className="field-error">
+                      Expected exactly 64 hexadecimal characters ({l1Txid.trim().length}/64).
+                    </div>
+                  )}
+                </div>
+
+                <div className="field-group">
+                  <label htmlFor={`pay-note-${order.orderId}`} className="field-label">
+                    PAYMENT NOTE (OPTIONAL)
+                  </label>
+                  <input
+                    id={`pay-note-${order.orderId}`}
+                    type="text"
+                    className="input"
+                    placeholder="Optional note to seller"
+                    value={paymentNote}
+                    onChange={(e) => setPaymentNote(e.target.value)}
+                    disabled={busyAction !== null}
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="btn"
+                  disabled={busyAction !== null || !isHex64(l1Txid.trim())}
+                >
+                  {busyAction === 'send_payment'
+                    ? 'SENDING PAYMENT PROOF…'
+                    : 'SUBMIT ON-CHAIN PAYMENT PROOF →'}
+                </button>
+              </form>
+            </section>
+          ) : (
+            <section className="receipt" aria-label="Scruple eCash payment instructions">
             <span className="stamp stamp-gold">SCRUPLE ECASH</span>
             <div className="receipt-header">ACTION REQUIRED · SEND SCRUPLE ECASH</div>
 
@@ -1407,38 +1810,406 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
               </button>
             </form>
           </section>
+          )
         )}
 
         {order.status === 'accepted' && order.viewerRole === 'merchant' && (
-          <div className="callout callout-gold" role="status">
-            <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
-              AWAITING BUYER ECASH PAYMENT
+          order.rail === 'xsl-l1' ? (
+            <div className="order-chain-ledger" role="status">
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.65rem',
+                  flexWrap: 'wrap',
+                }}
+              >
+                <span className="mono-label" style={{ color: 'var(--gold)' }}>
+                  AWAITING BUYER ON-CHAIN PAYMENT
+                </span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  {expectedL1Address && (
+                    <a
+                      href={explorerAddressUrl(
+                        expectedL1Address,
+                        config.explorerUrl,
+                        config.scrupleNetwork,
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-xs btn-subtle"
+                    >
+                      EXPLORER ↗
+                    </a>
+                  )}
+                  {expectedL1Address && (
+                    <button
+                      type="button"
+                      className="btn btn-xs"
+                      disabled={checkingAddress}
+                      onClick={() => void handleCheckAddressOnChain()}
+                    >
+                      {checkingAddress ? 'CHECKING ON-CHAIN…' : 'CHECK ADDRESS FOR PAYMENT →'}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <p style={{ fontSize: '0.88rem', color: 'var(--ink-2)', margin: 0 }}>
+                Your fresh per-order Scruple address has been sent privately to the buyer. Once they
+                broadcast their on-chain transaction, their transaction ID will appear here for
+                verification.
+              </p>
+
+              {expectedL1Address && (
+                <div>
+                  <div className="mono-micro muted" style={{ marginBottom: '0.3rem' }}>
+                    PER-ORDER RECEIVE ADDRESS YOU PROVIDED
+                  </div>
+                  <div className="qr-uri-bar">
+                    <code className="qr-uri-code" title={expectedL1Address}>
+                      {expectedL1Address}
+                    </code>
+                    <button
+                      type="button"
+                      className="qr-copy-btn"
+                      onClick={() => void flashCopy('merchantAddr', expectedL1Address)}
+                    >
+                      {copiedKey === 'merchantAddr' ? 'COPIED ✓' : 'COPY'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {addressCheckError && (
+                <div className="callout" role="alert" style={{ margin: 0 }}>
+                  {addressCheckError}
+                </div>
+              )}
+
+              {addressCheckResult && (
+                <div className="panel" style={{ padding: '0.8rem 0.95rem' }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.5rem',
+                      flexWrap: 'wrap',
+                      marginBottom: '0.5rem',
+                    }}
+                  >
+                    <span className="mono-micro muted">READ-ONLY ADDRESS CHECK</span>
+                    <span
+                      className={`badge ${
+                        (addressCheckResult.receivedGrains ?? 0) >= order.totalGrains
+                          ? 'badge-olive'
+                          : 'badge-gold'
+                      }`}
+                    >
+                      RECEIVED: {formatPriceXsl(addressCheckResult.receivedGrains ?? 0)}
+                    </span>
+                  </div>
+
+                  {addressCheckResult.recentTxs && addressCheckResult.recentTxs.length > 0 ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                      {addressCheckResult.recentTxs.map((tx) => (
+                        <div
+                          key={tx.txid}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '0.5rem',
+                            flexWrap: 'wrap',
+                            padding: '0.45rem 0.6rem',
+                            border: '1px solid var(--line)',
+                            background: 'var(--paper-hi)',
+                          }}
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                            <code className="inline-code" title={tx.txid}>
+                              {truncateMiddle(tx.txid, 12, 8)}
+                            </code>
+                            <strong className="mono-micro">{formatPriceXsl(tx.amountGrains)}</strong>
+                            <span className={`badge ${tx.confirmations > 0 ? 'badge-olive' : 'badge-gold'}`}>
+                              {tx.confirmations > 0
+                                ? `${tx.confirmations} CONF`
+                                : 'MEMPOOL (0 CONF)'}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            className="btn btn-xs btn-olive"
+                            disabled={busyAction !== null}
+                            onClick={() =>
+                              void handleConfirmPayment({
+                                txid: tx.txid,
+                                confirmations: tx.confirmations,
+                              })
+                            }
+                          >
+                            CONFIRM THIS TX ✓
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="field-hint" style={{ margin: 0 }}>
+                      No incoming transactions observed on this address yet.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <button
+                  type="button"
+                  className="btn btn-xs btn-subtle"
+                  disabled={busyAction !== null}
+                  onClick={() => void handleConfirmPayment()}
+                >
+                  {busyAction === 'confirm_payment'
+                    ? 'CONFIRMING…'
+                    : 'ALREADY RECEIVED IN WALLET? CONFIRM PAYMENT ✓'}
+                </button>
+              </div>
             </div>
-            <p style={{ marginBottom: '0.65rem' }}>
-              Your accepted eCash mint has been shared privately with the buyer. Once they send an
-              eCash token, a scannable QR code and claim button will appear right here.
-            </p>
-            <button
-              type="button"
-              className="btn btn-xs btn-subtle"
-              disabled={busyAction !== null}
-              onClick={() => void handleConfirmPayment()}
-            >
-              {busyAction === 'confirm_payment'
-                ? 'CONFIRMING…'
-                : 'RECEIVED OUT-OF-BAND? CONFIRM PAYMENT ✓'}
-            </button>
-          </div>
+          ) : (
+            <div className="callout callout-gold" role="status">
+              <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
+                AWAITING BUYER ECASH PAYMENT
+              </div>
+              <p style={{ marginBottom: '0.65rem' }}>
+                Your accepted eCash mint has been shared privately with the buyer. Once they send an
+                eCash token, a scannable QR code and claim button will appear right here.
+              </p>
+              <button
+                type="button"
+                className="btn btn-xs btn-subtle"
+                disabled={busyAction !== null}
+                onClick={() => void handleConfirmPayment()}
+              >
+                {busyAction === 'confirm_payment'
+                  ? 'CONFIRMING…'
+                  : 'RECEIVED OUT-OF-BAND? CONFIRM PAYMENT ✓'}
+              </button>
+            </div>
+          )
         )}
 
         {/* ============================================================
-            c. ECASH TOKEN CLAIM QR & SELLER CONFIRMATION
+            c. PAYMENT PROOF VERIFICATION & SELLER CONFIRMATION
            ============================================================ */}
         {showPaymentSection && (
           <section
             style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}
-            aria-label="Scruple eCash payment"
+            aria-label="Scruple payment"
           >
+            {/* On-Chain XSL Payment Proof Card */}
+            {order.paymentTxid && (
+              <div className="order-chain-ledger">
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '0.75rem',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    <div className="mono-label" style={{ color: 'var(--olive)' }}>
+                      SCRUPLE ON-CHAIN PAYMENT PROOF
+                    </div>
+                    {order.paymentSentAt && (
+                      <div className="mono-micro muted" style={{ marginTop: '0.18rem' }}>
+                        SUBMITTED {formatExactTimestamp(order.paymentSentAt)}
+                      </div>
+                    )}
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                    <a
+                      href={explorerTxUrl(
+                        order.paymentTxid,
+                        config.explorerUrl,
+                        config.scrupleNetwork,
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="btn btn-xs btn-subtle"
+                    >
+                      EXPLORER ↗
+                    </a>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      disabled={verifyingChain}
+                      onClick={() => void handleVerifyOnChain()}
+                    >
+                      {verifyingChain ? 'VERIFYING ON-CHAIN…' : 'VERIFY ON-CHAIN →'}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
+                    TRANSACTION ID
+                  </div>
+                  <div className="qr-uri-bar">
+                    <code className="qr-uri-code" title={order.paymentTxid}>
+                      {order.paymentTxid}
+                    </code>
+                    <button
+                      type="button"
+                      className="qr-copy-btn"
+                      onClick={() => void flashCopy('txid', order.paymentTxid!)}
+                    >
+                      {copiedKey === 'txid' ? 'COPIED ✓' : 'COPY TXID'}
+                    </button>
+                  </div>
+                </div>
+
+                {expectedL1Address && (
+                  <div>
+                    <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
+                      PER-ORDER RECEIVE ADDRESS
+                    </div>
+                    <div className="qr-uri-bar">
+                      <code className="qr-uri-code" title={expectedL1Address}>
+                        {expectedL1Address}
+                      </code>
+                      <button
+                        type="button"
+                        className="qr-copy-btn"
+                        onClick={() => void flashCopy('proofAddr', expectedL1Address)}
+                      >
+                        {copiedKey === 'proofAddr' ? 'COPIED ✓' : 'COPY'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {chainError && (
+                  <div className="callout" role="alert" style={{ margin: 0 }}>
+                    {chainError}
+                  </div>
+                )}
+
+                {chainResult && (
+                  <div
+                    className="panel"
+                    style={{
+                      padding: '0.9rem 1rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.7rem',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'space-between',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap',
+                      }}
+                    >
+                      <span className="mono-micro muted">READ-ONLY ON-CHAIN VERIFICATION</span>
+                      <div style={{ display: 'flex', gap: '0.4rem', flexWrap: 'wrap' }}>
+                        {!chainResult.found ? (
+                          <span className="badge badge-rust">NOT FOUND</span>
+                        ) : chainResult.confirmations > 0 ? (
+                          <span className="badge badge-olive">
+                            {chainResult.confirmations}{' '}
+                            {chainResult.confirmations === 1 ? 'CONFIRMATION' : 'CONFIRMATIONS'}
+                            {chainResult.blockHeight !== null
+                              ? ` · BLOCK #${chainResult.blockHeight}`
+                              : ''}
+                          </span>
+                        ) : (
+                          <span className="badge badge-gold">
+                            {chainResult.inMempool ? 'IN MEMPOOL (0 CONF)' : 'UNCONFIRMED (0 CONF)'}
+                          </span>
+                        )}
+
+                        {chainResult.found &&
+                          (chainResult.doubleSpendDetected ? (
+                            <span className="badge badge-rust">DOUBLE-SPEND ALERT!</span>
+                          ) : (
+                            <span className="badge badge-olive">NO DOUBLE-SPEND ✓</span>
+                          ))}
+                      </div>
+                    </div>
+
+                    {!chainResult.found ? (
+                      <p className="field-hint" style={{ margin: 0 }}>
+                        Transaction was not yet found on the Scruple explorer/node. If just
+                        broadcast, wait a few seconds and re-verify.
+                      </p>
+                    ) : (
+                      <>
+                        {chainResult.doubleSpendDetected && (
+                          <div className="callout" role="alert" style={{ margin: 0 }}>
+                            <strong>DOUBLE-SPEND PROOF DETECTED!</strong> A conflicting spend has
+                            been observed for this transaction. Do not confirm payment or ship
+                            until resolved on-chain.
+                          </div>
+                        )}
+
+                        {chainOutputMatch &&
+                          (chainOutputMatch.meetsTotal ? (
+                            <div className="callout callout-olive" style={{ margin: 0 }}>
+                              <strong>OUTPUT MATCHED ✓</strong> Found{' '}
+                              {formatGrainsWithXsl(chainOutputMatch.matchedGrains)} paying seller
+                              address{' '}
+                              <code className="inline-code">
+                                {truncateMiddle(chainOutputMatch.expectedAddress, 14, 10)}
+                              </code>{' '}
+                              (meets required {formatGrainsWithXsl(order.totalGrains)}).
+                            </div>
+                          ) : chainOutputMatch.matchedGrains > 0 ? (
+                            <div className="callout callout-gold" style={{ margin: 0 }}>
+                              <strong>PARTIAL OUTPUT MATCH:</strong> Found{' '}
+                              {formatGrainsWithXsl(chainOutputMatch.matchedGrains)} to seller
+                              address, short by{' '}
+                              {formatGrainsWithXsl(chainOutputMatch.shortfallGrains)}.
+                            </div>
+                          ) : (
+                            <div className="callout" role="alert" style={{ margin: 0 }}>
+                              <strong>NO MATCHING OUTPUT:</strong> None of the{' '}
+                              {chainResult.outputs.length} output(s) match the seller&apos;s
+                              per-order address{' '}
+                              <code className="inline-code">
+                                {truncateMiddle(chainOutputMatch.expectedAddress, 14, 10)}
+                              </code>
+                              .
+                            </div>
+                          ))}
+
+                        {chainResult.outputs.length > 0 && (
+                          <dl className="ledger-dl">
+                            {chainResult.outputs.map((out, idx) => (
+                              <div className="ledger-row" key={`${out.addrHash}-${idx}`}>
+                                <dt>OUTPUT #{idx + 1}</dt>
+                                <dd>
+                                  <span style={{ marginRight: '0.55rem' }}>
+                                    {truncateMiddle(out.address ?? out.addrHash, 14, 10)}
+                                  </span>
+                                  <strong>{formatPriceXsl(out.amountGrains)}</strong>
+                                </dd>
+                              </div>
+                            ))}
+                          </dl>
+                        )}
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
             {order.paymentEcashToken && (
               <div className="ecash-token-card">
                 <div
@@ -1665,6 +2436,9 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                 <span className="badge badge-olive">PAYMENT CONFIRMED BY SELLER ✓</span>
                 <span className="mono-micro muted">
                   {formatExactTimestamp(order.paymentConfirmedAt)}
+                  {order.paymentConfirmations !== null
+                    ? ` · ${order.paymentConfirmations} CONF RECORDED`
+                    : ''}
                 </span>
               </div>
             )}
@@ -1673,11 +2447,14 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             {order.status === 'payment_sent' && order.viewerRole === 'merchant' && (
               <div className="order-payment-card">
                 <div className="mono-label" style={{ color: 'var(--olive)' }}>
-                  ACTION REQUIRED · CONFIRM ECASH CLAIMED
+                  {order.rail === 'xsl-l1'
+                    ? 'ACTION REQUIRED · CONFIRM ON-CHAIN PAYMENT'
+                    : 'ACTION REQUIRED · CONFIRM ECASH CLAIMED'}
                 </div>
                 <p style={{ fontSize: '0.9rem', color: 'var(--ink-2)' }}>
-                  Once you have scanned or claimed the eCash token into your own wallet above,
-                  confirm payment so you can ship or deliver the order.
+                  {order.rail === 'xsl-l1'
+                    ? 'Verify the on-chain transaction above (confirming no double-spend alert and output match to your per-order address), then confirm payment so you can ship or deliver.'
+                    : 'Once you have scanned or claimed the eCash token into your own wallet above, confirm payment so you can ship or deliver the order.'}
                 </p>
                 <div className="field-group" style={{ marginBottom: 0 }}>
                   <label htmlFor={`confirm-pay-note-${order.orderId}`} className="field-label">
@@ -1711,10 +2488,13 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             {order.status === 'payment_sent' && order.viewerRole === 'buyer' && (
               <div className="callout callout-gold" role="status">
                 <div className="mono-label" style={{ color: 'var(--gold)', marginBottom: '0.25rem' }}>
-                  ECASH SENT · AWAITING SELLER CONFIRMATION
+                  {order.rail === 'xsl-l1'
+                    ? 'ON-CHAIN PAYMENT SENT · AWAITING SELLER CONFIRMATION'
+                    : 'ECASH SENT · AWAITING SELLER CONFIRMATION'}
                 </div>
-                Your encrypted eCash token has been delivered privately. The seller will claim it
-                into their wallet and move your order to fulfillment.
+                {order.rail === 'xsl-l1'
+                  ? 'Your transaction ID has been delivered privately. The seller will verify payment on-chain and move your order to fulfillment.'
+                  : 'Your encrypted eCash token has been delivered privately. The seller will claim it into their wallet and move your order to fulfillment.'}
               </div>
             )}
           </section>
@@ -1846,7 +2626,8 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
             <div className="mono-label" style={{ color: 'var(--olive)', marginBottom: '0.25rem' }}>
               PAYMENT CONFIRMED · PREPARING FULFILLMENT
             </div>
-            The seller confirmed receipt of your eCash payment
+            The seller confirmed receipt of your{' '}
+            {order.rail === 'xsl-l1' ? 'on-chain payment' : 'eCash payment'}
             {order.paymentConfirmedAt ? ` on ${formatExactTimestamp(order.paymentConfirmedAt)}` : ''}.
             {order.listingType === 'physical'
               ? ' Tracking details will appear here once dispatched.'
@@ -2018,6 +2799,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
 
             <div className="callout callout-olive" style={{ marginBottom: '0.95rem', fontSize: '0.88rem' }}>
               Confirming a completed order publishes <strong>ZERO amounts</strong>,{' '}
+              <strong>ZERO Scruple addresses</strong>, <strong>ZERO transaction IDs</strong>,{' '}
               <strong>ZERO eCash tokens</strong>, and <strong>ZERO shipping or brief data</strong> —
               only the order reference. When both buyer and seller confirm, this order unlocks the{' '}
               <strong>VERIFIED PURCHASE ✓</strong> badge.
@@ -2189,7 +2971,7 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     }}
                   >
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                      <span className="badge badge-neutral">{stepTypeLabel(entry.payload.type)}</span>
+                      <span className="badge badge-neutral">{stepTypeLabel(entry.payload)}</span>
                       <span className="mono-micro" style={{ color: 'var(--ink-2)' }}>
                         {isMine ? 'YOU' : senderName} ({entry.senderRole === 'merchant' ? 'SELLER' : 'BUYER'})
                       </span>
@@ -2206,13 +2988,18 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     {entry.payload.type === 'order_created' && (
                       <span>
                         Requested {entry.payload.quantity} × {entry.payload.listingTitle} · Total{' '}
-                        <strong>{formatPriceXsl(entry.payload.totalGrains)}</strong> via Scruple
-                        eCash.
+                        <strong>{formatPriceXsl(entry.payload.totalGrains)}</strong> via{' '}
+                        {entry.payload.rail === 'xsl-l1' ? 'On-Chain Scruple (XSL)' : 'Scruple eCash'}.
                       </span>
                     )}
                     {entry.payload.type === 'order_accepted' && (
                       <div>
                         <span>Order accepted by seller.</span>
+                        {entry.payload.paymentAddress && (
+                          <div className="mono-micro" style={{ marginTop: '0.2rem' }} title={entry.payload.paymentAddress}>
+                            RECEIVE ADDRESS: {truncateMiddle(entry.payload.paymentAddress, 18, 10)}
+                          </div>
+                        )}
                         {entry.payload.ecashMintUrl && (
                           <div className="mono-micro" style={{ marginTop: '0.2rem' }}>
                             MINT: {entry.payload.ecashMintUrl}
@@ -2230,6 +3017,11 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     )}
                     {entry.payload.type === 'payment_sent' && (
                       <div>
+                        {entry.payload.txid && (
+                          <div className="mono-micro" title={entry.payload.txid}>
+                            ON-CHAIN TXID: {truncateMiddle(entry.payload.txid, 18, 10)}
+                          </div>
+                        )}
                         {entry.payload.ecashToken && (
                           <div className="mono-micro">
                             ECASH TOKEN SENT ({truncateMiddle(entry.payload.ecashToken, 16, 8)})
@@ -2242,7 +3034,13 @@ export const OrderWorkbench: React.FC<OrderWorkbenchProps> = ({
                     )}
                     {entry.payload.type === 'payment_confirmed' && (
                       <span>
-                        Seller confirmed eCash payment
+                        Seller confirmed{' '}
+                        {(entry.payload.rail ?? order.rail) === 'xsl-l1'
+                          ? 'on-chain payment'
+                          : 'eCash payment'}
+                        {entry.payload.confirmations !== undefined
+                          ? ` (${entry.payload.confirmations} conf)`
+                          : ''}
                         {entry.payload.note ? ` — ${entry.payload.note}` : '.'}
                       </span>
                     )}

@@ -3,6 +3,7 @@ import {
   normalizePubkey,
   pubkeyToNpub,
   truncateNpub,
+  type ScrupleRail,
 } from '@scruple-marketplace/shared';
 import { Avatar } from '../components/Avatar';
 import { ContentRenderer } from '../components/ContentRenderer';
@@ -86,6 +87,16 @@ export const MerchantPage: React.FC<{
     return Array.from(out);
   }, [stall, activeListings]);
 
+  const acceptedRails = useMemo<ScrupleRail[]>(() => {
+    const out = new Set<ScrupleRail>();
+    for (const r of stall?.acceptedRails ?? []) out.add(r);
+    for (const l of activeListings) {
+      for (const r of l.acceptedRails) out.add(r);
+    }
+    const ordered = (['xsl-ecash', 'xsl-l1'] as const).filter((r) => out.has(r));
+    return ordered.length > 0 ? [...ordered] : ['xsl-ecash', 'xsl-l1'];
+  }, [stall, activeListings]);
+
   const displayName = normPubkey
     ? stall?.name?.trim() || getDisplayName(normPubkey, profile)
     : '';
@@ -97,7 +108,7 @@ export const MerchantPage: React.FC<{
     const base = stripMarkdownForMeta(
       subtitle ||
         stall?.description?.trim() ||
-        `Shop listings from ${displayName} on ${SITE_NAME} with direct Scruple eCash payments.`,
+        `Shop listings from ${displayName} on ${SITE_NAME} with direct Scruple payments.`,
       140,
     );
     const countPart =
@@ -365,32 +376,45 @@ export const MerchantPage: React.FC<{
         <div className="merchant-policies-grid">
           <div className="panel" style={{ padding: '1rem 1.15rem' }}>
             <h2 className="eyebrow" style={{ marginBottom: '0.65rem' }}>
-              PAYMENT METHOD
+              PAYMENT METHODS
             </h2>
             <div style={{ marginBottom: '0.75rem' }}>
-              <RailBadges rails={['xsl-ecash']} />
+              <RailBadges rails={acceptedRails} />
             </div>
 
-            {acceptedMints.length > 0 ? (
-              <div>
-                <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
-                  ACCEPTED ECASH MINTS
+            {acceptedRails.includes('xsl-l1') && (
+              <div style={{ marginBottom: acceptedRails.includes('xsl-ecash') ? '0.65rem' : 0 }}>
+                <div className="mono-micro muted" style={{ marginBottom: '0.2rem' }}>
+                  ON-CHAIN SCRUPLE (XSL)
                 </div>
-                {acceptedMints.map((mint) => (
-                  <div
-                    key={mint}
-                    className="mono"
-                    style={{ fontSize: '0.72rem', color: 'var(--ink-2)', wordBreak: 'break-all' }}
-                  >
-                    {mint}
-                  </div>
-                ))}
+                <p className="field-hint" style={{ marginTop: 0, marginBottom: 0 }}>
+                  Fresh per-order receiving address sent privately once your order is accepted — no
+                  static address is reused.
+                </p>
               </div>
-            ) : (
-              <p className="field-hint" style={{ marginTop: 0, marginBottom: 0 }}>
-                Accepts direct Scruple eCash tokens at checkout.
-              </p>
             )}
+
+            {acceptedRails.includes('xsl-ecash') &&
+              (acceptedMints.length > 0 ? (
+                <div>
+                  <div className="mono-micro muted" style={{ marginBottom: '0.25rem' }}>
+                    ACCEPTED ECASH MINTS
+                  </div>
+                  {acceptedMints.map((mint) => (
+                    <div
+                      key={mint}
+                      className="mono"
+                      style={{ fontSize: '0.72rem', color: 'var(--ink-2)', wordBreak: 'break-all' }}
+                    >
+                      {mint}
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="field-hint" style={{ marginTop: 0, marginBottom: 0 }}>
+                  Accepts direct Scruple eCash tokens at checkout.
+                </p>
+              ))}
           </div>
 
           <div className="panel" style={{ padding: '1rem 1.15rem' }}>

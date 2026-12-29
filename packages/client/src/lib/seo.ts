@@ -10,9 +10,9 @@ import { listingPath, merchantPath } from './routes';
 export const SITE_NAME = 'Scruple Marketplace';
 export const DEFAULT_ORIGIN = 'https://marketplace.scruple.money';
 export const DEFAULT_TITLE =
-  'Scruple Marketplace — Buy & Sell Goods and Services with Scruple eCash';
+  'Scruple Marketplace — Buy & Sell Goods and Services with Scruple';
 export const DEFAULT_DESCRIPTION =
-  'Buy and sell physical goods, digital products, and fixed-price services directly with Scruple eCash. Private encrypted checkout, instant direct payments, and verified reviews.';
+  'Buy and sell physical goods, digital products, and fixed-price services directly with Scruple eCash or on-chain XSL. Private encrypted checkout, direct payments, and verified reviews.';
 export const DEFAULT_OG_IMAGE_PATH = '/og-image.png';
 export const JSON_LD_SCRIPT_ID = 'scruple-seo-jsonld';
 

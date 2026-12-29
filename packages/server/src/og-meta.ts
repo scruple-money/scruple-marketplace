@@ -37,13 +37,13 @@ interface RawEventRow {
   raw_json: string;
 }
 
-const HOME_TITLE = 'Scruple Marketplace — Buy & Sell Goods and Services with Scruple eCash';
+const HOME_TITLE = 'Scruple Marketplace — Buy & Sell Goods and Services with Scruple';
 const HOME_DESCRIPTION =
-  'Buy and sell physical goods, digital products, and fixed-price services directly with Scruple eCash. Instant private checkout, direct payments, and verified reviews.';
+  'Buy and sell physical goods, digital products, and fixed-price services directly with Scruple eCash or on-chain XSL. Private encrypted checkout, direct payments, and verified reviews.';
 
 const SELL_TITLE = 'Sell on Scruple Marketplace — List Products & Services';
 const SELL_DESCRIPTION =
-  'Create your storefront and list physical goods, digital downloads, or fixed-price services paid directly in Scruple eCash.';
+  'Create your storefront and list physical goods, digital downloads, or fixed-price services paid directly in Scruple eCash or on-chain XSL.';
 
 function normalizeOrigin(publicOrigin: string): string {
   const trimmed = publicOrigin.trim().replace(/\/+$/, '');
@@ -118,7 +118,11 @@ function resolveAbsoluteImageUrl(
   return fallback;
 }
 
-function formatConsumerRails(_rails: readonly ScrupleRail[]): string {
+function formatConsumerRails(rails: readonly ScrupleRail[]): string {
+  const hasEcash = rails.includes('xsl-ecash');
+  const hasOnChain = rails.includes('xsl-l1');
+  if (hasEcash && hasOnChain) return 'Scruple eCash or on-chain XSL';
+  if (hasOnChain) return 'on-chain Scruple (XSL)';
   return 'Scruple eCash';
 }
 
@@ -458,7 +462,7 @@ function lookupMerchantMeta(
       (stall?.tagline ? collapseWhitespace(stall.tagline, 155) : '') ||
       (stall?.description ? collapseWhitespace(stall.description, 155) : '') ||
       (profile?.about ? collapseWhitespace(profile.about, 155) : '') ||
-      `Shop goods and services from ${displayName} on ${SITE_NAME} with Scruple eCash.`;
+      `Shop goods and services from ${displayName} on ${SITE_NAME} with Scruple.`;
 
     const description = collapseWhitespace(`${baseDesc}${countSuffix}`, 195);
     const image = resolveAbsoluteImageUrl(

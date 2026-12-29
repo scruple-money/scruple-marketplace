@@ -1,10 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DUST_FLOOR_GRAINS_NUMBER,
   formatGrains,
   formatPriceXsl,
+  isBelowL1DustFloor,
   SCRUPLE_SYMBOL,
   type MarketplaceListing,
   type OrderStepCreated,
+  type ScrupleRail,
   type ShippingAddress,
   type ShippingZone,
 } from '@scruple-marketplace/shared';
@@ -49,6 +52,7 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
   const merchantProfile = useProfile(listing?.pubkey ?? null);
 
   const [quantity, setQuantity] = useState(1);
+  const [selectedRail, setSelectedRail] = useState<ScrupleRail>('xsl-ecash');
   const [selectedZoneId, setSelectedZoneId] = useState<string>('');
   const [shippingAddress, setShippingAddress] = useState<ShippingAddress>(EMPTY_SHIPPING);
   const [projectBrief, setProjectBrief] = useState('');
@@ -68,6 +72,13 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
     if (!isActive || wasOpen || !listing) return;
 
     setQuantity(1);
+    const defaultRail: ScrupleRail =
+      isBelowL1DustFloor(listing.priceGrains) && listing.acceptedRails.includes('xsl-ecash')
+        ? 'xsl-ecash'
+        : listing.acceptedRails.includes('xsl-ecash')
+          ? 'xsl-ecash'
+          : (listing.acceptedRails[0] ?? 'xsl-ecash');
+    setSelectedRail(defaultRail);
     setSelectedZoneId(listing.shippingZones[0]?.id ?? '');
     setShippingAddress(EMPTY_SHIPPING);
     setProjectBrief('');
@@ -106,6 +117,10 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
   const subtotalGrains = listing.priceGrains * clampedQuantity;
   const shippingGrains = isPhysical && selectedZone ? selectedZone.priceGrains : 0;
   const totalGrains = subtotalGrains + shippingGrains;
+  const belowL1Dust = isBelowL1DustFloor(totalGrains);
+  const effectiveRail: ScrupleRail = listing.acceptedRails.includes(selectedRail)
+    ? selectedRail
+    : (listing.acceptedRails[0] ?? 'xsl-ecash');
 
   const hasValidSigner = Boolean(pubkey && signer && supportsNip44);
   const isSelfListing = Boolean(pubkey && pubkey === listing.pubkey);
@@ -187,7 +202,7 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
         unitPriceGrains: listing.priceGrains,
         shippingGrains,
         totalGrains,
-        rail: 'xsl-ecash',
+        rail: effectiveRail,
         ...(selectedZone
           ? { shippingZoneId: selectedZone.id, shippingZoneName: selectedZone.name }
           : {}),
@@ -377,16 +392,16 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
             {/* Direct Payment Privacy Notice */}
             <div className="callout callout-olive">
               <div className="mono-label" style={{ color: 'var(--olive)', marginBottom: '0.25rem' }}>
-                DIRECT SCRUPLE ECASH · END-TO-END ENCRYPTED
+                DIRECT PEER-TO-PEER SCRUPLE · END-TO-END ENCRYPTED
               </div>
-              Your shipping address, project details, and Scruple eCash payment tokens are
-              end-to-end encrypted between you and the seller. No middleman can read your details or
-              hold your funds.
+              Your shipping address, project details, and Scruple payment details are end-to-end
+              encrypted between you and the seller. No middleman can read your details or hold your
+              funds.
             </div>
 
             {hasValidSigner && !isSelfListing && !isUnavailable && (
               <>
-                {/* Quantity + Scruple eCash Payment Info */}
+                {/* Quantity + Payment Method Selection */}
                 <div className="form-grid-2" style={{ alignItems: 'start' }}>
                   <div className="field-group" style={{ marginBottom: 0 }}>
                     <label htmlFor="checkout-quantity" className="field-label">
@@ -438,27 +453,124 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
 
                   <div className="field-group" style={{ marginBottom: 0 }}>
                     <span className="field-label">PAYMENT METHOD</span>
-                    <div
-                      className="panel"
-                      style={{
-                        padding: '0.62rem 0.85rem',
-                        background: 'var(--paper)',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.5rem',
-                      }}
-                    >
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--ink)' }}>
-                          Scruple eCash
-                        </div>
-                        <div className="mono-micro muted">Instant Direct Payment</div>
+                    {listing.acceptedRails.length > 1 ? (
+                      <div className="rail-toggle-grid" role="group" aria-label="Payment method">
+                        {listing.acceptedRails.includes('xsl-ecash') && (
+                          <button
+                            type="button"
+                            className={`rail-toggle-btn ${effectiveRail === 'xsl-ecash' ? 'selected' : ''}`}
+                            aria-pressed={effectiveRail === 'xsl-ecash'}
+                            disabled={submitting}
+                            onClick={() => setSelectedRail('xsl-ecash')}
+                          >
+                            <span>
+                              SCRUPLE ECASH
+                              <span
+                                className="mono-micro muted"
+                                style={{ display: 'block', marginTop: '0.15rem' }}
+                              >
+                                Instant private payment
+                              </span>
+                            </span>
+                            <span>{effectiveRail === 'xsl-ecash' ? '●' : '○'}</span>
+                          </button>
+                        )}
+                        {listing.acceptedRails.includes('xsl-l1') && (
+                          <button
+                            type="button"
+                            className={`rail-toggle-btn ${effectiveRail === 'xsl-l1' ? 'selected' : ''}`}
+                            aria-pressed={effectiveRail === 'xsl-l1'}
+                            disabled={submitting}
+                            onClick={() => setSelectedRail('xsl-l1')}
+                          >
+                            <span>
+                              ON-CHAIN XSL
+                              <span
+                                className="mono-micro muted"
+                                style={{ display: 'block', marginTop: '0.15rem' }}
+                              >
+                                Seller sends fresh address
+                              </span>
+                            </span>
+                            <span>{effectiveRail === 'xsl-l1' ? '●' : '○'}</span>
+                          </button>
+                        )}
                       </div>
-                      <RailBadges rails={['xsl-ecash']} selectedRail="xsl-ecash" compact />
-                    </div>
+                    ) : (
+                      <div
+                        className="panel"
+                        style={{
+                          padding: '0.62rem 0.85rem',
+                          background: 'var(--paper)',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: '0.5rem',
+                        }}
+                      >
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: '0.9rem', color: 'var(--ink)' }}>
+                            {effectiveRail === 'xsl-l1' ? 'On-Chain Scruple (XSL)' : 'Scruple eCash'}
+                          </div>
+                          <div className="mono-micro muted">
+                            {effectiveRail === 'xsl-l1'
+                              ? 'Fresh address provided by seller'
+                              : 'Instant Direct Payment'}
+                          </div>
+                        </div>
+                        <RailBadges
+                          rails={[effectiveRail]}
+                          selectedRail={effectiveRail}
+                          compact
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
+
+                {/* On-Chain Fresh Per-Order Address Privacy Notice */}
+                {effectiveRail === 'xsl-l1' && (
+                  <div className="callout callout-olive" role="status">
+                    <div
+                      className="mono-label"
+                      style={{ color: 'var(--olive)', marginBottom: '0.25rem' }}
+                    >
+                      HOW ON-CHAIN CHECKOUT WORKS · NO ADDRESS REUSE
+                    </div>
+                    Do not send funds yet. After you place this order, wait for the seller to accept
+                    and privately provide a fresh Scruple receiving address just for this order.
+                  </div>
+                )}
+
+                {/* Sub-Dust Floor Gold Warning for On-Chain */}
+                {effectiveRail === 'xsl-l1' && belowL1Dust && (
+                  <div className="callout callout-gold" role="status">
+                    <div
+                      className="mono-label"
+                      style={{ color: 'var(--gold)', marginBottom: '0.3rem' }}
+                    >
+                      BELOW ON-CHAIN DUST FLOOR ({formatGrains(DUST_FLOOR_GRAINS_NUMBER)})
+                    </div>
+                    <p
+                      style={{
+                        marginBottom: listing.acceptedRails.includes('xsl-ecash') ? '0.65rem' : 0,
+                      }}
+                    >
+                      This order total ({formatGrains(totalGrains)}) is below Scruple&apos;s
+                      standard 5,000-grain on-chain dust floor (0.00005 {SCRUPLE_SYMBOL}). We
+                      recommend <strong>Scruple eCash</strong> for sub-dust payments.
+                    </p>
+                    {listing.acceptedRails.includes('xsl-ecash') && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-subtle"
+                        onClick={() => setSelectedRail('xsl-ecash')}
+                      >
+                        SWITCH TO SCRUPLE ECASH →
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Physical Listing: Shipping Zone + Encrypted Shipping Address */}
                 {isPhysical ? (
@@ -790,7 +902,7 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
                     <div className="ledger-row">
                       <dt>PAYMENT METHOD</dt>
                       <dd>
-                        <RailBadges rails={['xsl-ecash']} selectedRail="xsl-ecash" />
+                        <RailBadges rails={[effectiveRail]} selectedRail={effectiveRail} />
                       </dd>
                     </div>
                     <div className="ledger-row" style={{ alignItems: 'center', paddingTop: '0.8rem' }}>

@@ -34,6 +34,9 @@ const PRIMARY_ACTION_LABELS: Partial<Record<OrderAction, string>> = {
 
 function getPrimaryActionLabel(order: DerivedOrder): string | null {
   for (const action of order.allowedActions) {
+    if (action === 'accept' && order.rail === 'xsl-l1') {
+      return 'SEND ADDRESS';
+    }
     const label = PRIMARY_ACTION_LABELS[action];
     if (label) return label;
   }
@@ -129,7 +132,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             title="Sign in to view your orders"
             description={
               !pubkey
-                ? 'Your orders, shipping addresses, and Scruple eCash payment details are end-to-end encrypted. Sign in to view and manage your purchases and sales.'
+                ? 'Your orders, shipping addresses, and Scruple payment details are end-to-end encrypted. Sign in to view and manage your purchases and sales.'
                 : 'Your active account signer does not support end-to-end encryption. Switch to a supported browser extension, remote signer, or Quick Account to view your private orders.'
             }
             actionLabel={pubkey ? 'SWITCH ACCOUNT →' : 'SIGN IN →'}
@@ -157,7 +160,7 @@ export const OrdersPage: React.FC<OrdersPageProps> = ({
             </h1>
             <p className="muted" style={{ marginTop: '0.45rem', maxWidth: '62ch' }}>
               Every order step is end-to-end encrypted between buyer and seller. Pay directly with
-              Scruple eCash — funds go straight to the seller.
+              Scruple eCash or on-chain XSL (with fresh per-order receiving addresses).
             </p>
           </div>
 

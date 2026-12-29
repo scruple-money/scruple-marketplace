@@ -11,6 +11,7 @@ import {
   deriveAllOrders,
   encodeScashToken,
   filterAndSortListings,
+  formatAddressBech32m,
   isReviewVerified,
   listingAddressTag,
   parseListingEvent,
@@ -60,7 +61,9 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
     ],
   });
 
-  it('validates order arithmetic, enforces eCash-only rails & bearer tokens, and rejects bad steps', () => {
+  it('validates order arithmetic, supports eCash & per-order on-chain rails, and rejects bad steps', () => {
+    const freshOrderAddr = formatAddressBech32m('mainnet', 1, '33'.repeat(32))!;
+
     const badTotal = validateOrderStepPayload({
       type: 'order_created',
       orderId: 'ord-bad',
@@ -77,11 +80,11 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
     });
     expect(badTotal.ok).toBe(false);
 
-    // L1 rail is strictly rejected across order steps
+    // Both xsl-ecash and xsl-l1 are valid on order_created; unknown rails rejected
     expect(
       validateOrderStepPayload({
         type: 'order_created',
-        orderId: 'ord-l1-rejected',
+        orderId: 'ord-l1-ok',
         listingAddress: listingAddr,
         listingSlug: 'hardware-node-kit',
         listingTitle: 'Hardware Node Kit',
@@ -93,8 +96,26 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         totalGrains: 100_000_000,
         rail: 'xsl-l1',
       }).ok,
+    ).toBe(true);
+
+    expect(
+      validateOrderStepPayload({
+        type: 'order_created',
+        orderId: 'ord-bad-rail',
+        listingAddress: listingAddr,
+        listingSlug: 'hardware-node-kit',
+        listingTitle: 'Hardware Node Kit',
+        listingType: 'physical',
+        merchantPubkey: merchantPk,
+        quantity: 1,
+        unitPriceGrains: 100_000_000,
+        shippingGrains: 0,
+        totalGrains: 100_000_000,
+        rail: 'btc-ln',
+      }).ok,
     ).toBe(false);
 
+    // On-chain order_accepted MUST include a valid per-order paymentAddress
     expect(
       validateOrderStepPayload({
         type: 'order_accepted',
@@ -102,8 +123,24 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         rail: 'xsl-l1',
       }).ok,
     ).toBe(false);
+    expect(
+      validateOrderStepPayload({
+        type: 'order_accepted',
+        orderId: 'ord-1',
+        rail: 'xsl-l1',
+        paymentAddress: 'not-a-scruple-address',
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateOrderStepPayload({
+        type: 'order_accepted',
+        orderId: 'ord-1',
+        rail: 'xsl-l1',
+        paymentAddress: freshOrderAddr,
+      }).ok,
+    ).toBe(true);
 
-    // order_accepted does not require an L1 paymentAddress and validates ecashMints
+    // eCash order_accepted does not require a paymentAddress and validates ecashMints
     expect(
       validateOrderStepPayload({
         type: 'order_accepted',
@@ -120,6 +157,14 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
       }).ok,
     ).toBe(false);
 
+    // On-chain payment_sent requires a 64-char hex txid
+    expect(
+      validateOrderStepPayload({
+        type: 'payment_sent',
+        orderId: 'ord-1',
+        rail: 'xsl-l1',
+      }).ok,
+    ).toBe(false);
     expect(
       validateOrderStepPayload({
         type: 'payment_sent',
@@ -127,15 +172,17 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
         rail: 'xsl-l1',
         txid: 'f'.repeat(64),
       }).ok,
-    ).toBe(false);
+    ).toBe(true);
 
     expect(
       validateOrderStepPayload({
         type: 'payment_confirmed',
         orderId: 'ord-1',
         rail: 'xsl-l1',
+        txid: 'f'.repeat(64),
+        confirmations: 2,
       }).ok,
-    ).toBe(false);
+    ).toBe(true);
 
     const badEcash = validateOrderStepPayload({
       type: 'payment_sent',
@@ -464,6 +511,160 @@ describe('Private Order State Machine (kind: 1420 reducer)', () => {
     expect(order.allowedActions).toEqual(['complete', 'note']);
   });
 
+  it('enforces seller per-order address delivery on on-chain (xsl-l1) orders before buyer can pay', () => {
+    const freshAddr = formatAddressBech32m('mainnet', 1, '44'.repeat(32))!;
+    const txid = 'e'.repeat(64);
+
+    const created: OrderStepEnvelope = {
+      id: 'l1-step-1',
+      senderPubkey: buyerPk,
+      createdAt: 4000,
+      payload: {
+        type: 'order_created',
+        orderId: 'ord-l1-privacy-1',
+        listingAddress: listingAddr,
+        listingSlug: 'hardware-node-kit',
+        listingTitle: 'Hardware Node Kit',
+        listingType: 'physical',
+        merchantPubkey: merchantPk,
+        quantity: 1,
+        unitPriceGrains: 250_000_000,
+        shippingGrains: 10_000_000,
+        totalGrains: 260_000_000,
+        rail: 'xsl-l1',
+      },
+    };
+
+    // 1. After order_created, buyer must wait for seller to provide a fresh address
+    const waitingBuyer = reduceOrderTimeline([created], buyerPk)!;
+    expect(waitingBuyer.status).toBe('requested');
+    expect(waitingBuyer.rail).toBe('xsl-l1');
+    expect(waitingBuyer.merchantPaymentAddress).toBeNull();
+    expect(waitingBuyer.allowedActions).toEqual(['cancel', 'note']);
+
+    // 2. Merchant accept WITHOUT paymentAddress (omitting rail) is ignored by state machine!
+    const badAccept: OrderStepEnvelope = {
+      id: 'l1-step-bad-accept',
+      senderPubkey: merchantPk,
+      createdAt: 4005,
+      payload: {
+        type: 'order_accepted',
+        orderId: 'ord-l1-privacy-1',
+        merchantNote: 'Forgot address!',
+      },
+    };
+    const stillRequested = reduceOrderTimeline([created, badAccept], buyerPk)!;
+    expect(stillRequested.status).toBe('requested');
+    expect(stillRequested.merchantPaymentAddress).toBeNull();
+
+    // 3. Premature payment_sent before seller provides address is ignored!
+    const prematurePay: OrderStepEnvelope = {
+      id: 'l1-step-premature-pay',
+      senderPubkey: buyerPk,
+      createdAt: 4008,
+      payload: {
+        type: 'payment_sent',
+        orderId: 'ord-l1-privacy-1',
+        rail: 'xsl-l1',
+        txid,
+      },
+    };
+    expect(reduceOrderTimeline([created, prematurePay], buyerPk)!.status).toBe('requested');
+
+    // 4. Seller accepts with fresh per-order address -> unlocks buyer payment
+    const goodAccept: OrderStepEnvelope = {
+      id: 'l1-step-2-accept',
+      senderPubkey: merchantPk,
+      createdAt: 4010,
+      payload: {
+        type: 'order_accepted',
+        orderId: 'ord-l1-privacy-1',
+        rail: 'xsl-l1',
+        paymentAddress: freshAddr,
+        estimatedFulfillment: 'Ships within 2 days',
+      },
+    };
+    const acceptedBuyer = reduceOrderTimeline([created, badAccept, goodAccept], buyerPk)!;
+    expect(acceptedBuyer.status).toBe('accepted');
+    expect(acceptedBuyer.merchantPaymentAddress).toBe(freshAddr);
+    expect(acceptedBuyer.allowedActions).toEqual(['send_payment', 'cancel', 'note']);
+
+    // 5. Buyer cannot pay with wrong rail (eCash token on an on-chain order)
+    const wrongRailPay: OrderStepEnvelope = {
+      id: 'l1-step-wrong-rail',
+      senderPubkey: buyerPk,
+      createdAt: 4015,
+      payload: {
+        type: 'payment_sent',
+        orderId: 'ord-l1-privacy-1',
+        rail: 'xsl-ecash',
+        ecashToken,
+      },
+    };
+    expect(reduceOrderTimeline([created, goodAccept, wrongRailPay], buyerPk)!.status).toBe(
+      'accepted',
+    );
+
+    // 6. Full on-chain lifecycle completes cleanly
+    const fullL1 = reduceOrderTimeline(
+      [
+        created,
+        goodAccept,
+        {
+          id: 'l1-step-3-pay',
+          senderPubkey: buyerPk,
+          createdAt: 4020,
+          payload: {
+            type: 'payment_sent',
+            orderId: 'ord-l1-privacy-1',
+            rail: 'xsl-l1',
+            amountGrains: 260_000_000,
+            txid,
+          },
+        },
+        {
+          id: 'l1-step-4-confirm',
+          senderPubkey: merchantPk,
+          createdAt: 4030,
+          payload: {
+            type: 'payment_confirmed',
+            orderId: 'ord-l1-privacy-1',
+            rail: 'xsl-l1',
+            txid,
+            confirmations: 3,
+          },
+        },
+        {
+          id: 'l1-step-5-fulfill',
+          senderPubkey: merchantPk,
+          createdAt: 4040,
+          payload: {
+            type: 'order_fulfilled',
+            orderId: 'ord-l1-privacy-1',
+            carrier: 'USPS',
+            trackingNumber: '9400111899',
+          },
+        },
+        {
+          id: 'l1-step-6-complete',
+          senderPubkey: buyerPk,
+          createdAt: 4050,
+          payload: {
+            type: 'order_completed',
+            orderId: 'ord-l1-privacy-1',
+          },
+        },
+      ],
+      buyerPk,
+    )!;
+    expect(fullL1.status).toBe('completed');
+    expect(fullL1.rail).toBe('xsl-l1');
+    expect(fullL1.merchantPaymentAddress).toBe(freshAddr);
+    expect(fullL1.paymentTxid).toBe(txid);
+    expect(fullL1.paymentConfirmations).toBe(3);
+    expect(fullL1.fulfillment?.trackingNumber).toBe('9400111899');
+  });
+
   it('handles decline, cancel, and note transitions cleanly with strict role gating', () => {
     const baseCreated: OrderStepEnvelope = {
       id: 'dc-1',
@@ -674,7 +875,7 @@ describe('Mutual Receipt Reputation & Listing Search/Filter/Sort', () => {
           listingType: 'physical',
           category: 'hardware-electronics',
           priceGrains: 200_000_000,
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           stock: 3,
           tags: ['mining', 'hardware'],
           publishedAt: 1000,
@@ -763,6 +964,9 @@ describe('Mutual Receipt Reputation & Listing Search/Filter/Sort', () => {
     expect(
       filterAndSortListings(all, { rail: 'xsl-ecash', minRating: 4.5 }, ctx).map((l) => l.slug),
     ).toEqual(['rust-audit']);
+    expect(
+      filterAndSortListings(all, { rail: 'xsl-l1' }, ctx).map((l) => l.slug),
+    ).toEqual(['pcb-miner']);
     // Filter by categoryGroup = physical
     expect(
       filterAndSortListings(all, { categoryGroup: 'physical' }, ctx).map((l) => l.slug),

@@ -78,7 +78,7 @@ export function buildNip11Document(options: Nip11Options = {}): Nip11Document {
     name: options.name?.trim() || 'Scruple Marketplace Relay',
     description:
       options.description?.trim() ||
-      'Open-read, NIP-42 authenticated-write Nostr relay for Scruple Marketplace (physical goods, digital products, and fixed-price services settled in Scruple eCash).',
+      'Open-read, NIP-42 authenticated-write Nostr relay for Scruple Marketplace (physical goods, digital products, and fixed-price services settled in Scruple eCash and on-chain XSL).',
     supported_nips: [...SUPPORTED_NIPS],
     software: options.software?.trim() || 'scruple-marketplace-relay',
     version: options.version?.trim() || '0.1.0',

@@ -359,7 +359,10 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
         };
       }
       if (!isScrupleRail(p.rail)) {
-        return { ok: false, error: 'Scruple Marketplace accepts eCash (xsl-ecash) payments only.' };
+        return {
+          ok: false,
+          error: 'order_created requires rail ("xsl-ecash" or "xsl-l1").',
+        };
       }
       if (p.shippingAddress !== undefined) {
         const addrRes = validateShippingAddress(p.shippingAddress);
@@ -382,11 +385,19 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
 
     case 'order_accepted': {
       if (p.rail !== undefined && !isScrupleRail(p.rail)) {
-        return { ok: false, error: 'order_accepted rail must be "xsl-ecash".' };
+        return { ok: false, error: 'order_accepted rail must be "xsl-ecash" or "xsl-l1".' };
       }
       if (p.paymentAddress !== undefined && p.paymentAddress !== '') {
         if (typeof p.paymentAddress !== 'string' || !parseScrupleAddress(p.paymentAddress).ok) {
           return { ok: false, error: 'order_accepted paymentAddress must be a valid Scruple address.' };
+        }
+      }
+      if (p.rail === 'xsl-l1') {
+        if (typeof p.paymentAddress !== 'string' || !parseScrupleAddress(p.paymentAddress).ok) {
+          return {
+            ok: false,
+            error: 'order_accepted for on-chain (xsl-l1) requires a valid Scruple paymentAddress.',
+          };
         }
       }
       if (p.ecashMintUrl !== undefined && p.ecashMintUrl !== '') {
@@ -425,30 +436,45 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
 
     case 'payment_sent': {
       if (!isScrupleRail(p.rail)) {
-        return { ok: false, error: 'payment_sent requires rail "xsl-ecash".' };
+        return { ok: false, error: 'payment_sent requires rail ("xsl-ecash" or "xsl-l1").' };
       }
       if (p.amountGrains !== undefined && !isPositiveSafeInt(p.amountGrains)) {
         return { ok: false, error: 'payment_sent amountGrains must be a positive safe integer.' };
       }
-      if (typeof p.ecashToken !== 'string') {
-        return { ok: false, error: 'xsl-ecash payment_sent requires a valid scashA... ecashToken.' };
-      }
-      const extracted = extractScashToken(p.ecashToken);
-      if (!extracted) {
-        return {
-          ok: false,
-          error: 'xsl-ecash payment_sent requires a valid scashA... ecashToken.',
-        };
-      }
-      const bearerCheck = validateBearerScashToken(extracted);
-      if (!bearerCheck.ok) {
-        return {
-          ok: false,
-          error: `xsl-ecash payment_sent ecashToken is invalid: ${bearerCheck.error}`,
-        };
-      }
-      if (p.txid !== undefined && (typeof p.txid !== 'string' || !isHex64(p.txid.trim()))) {
-        return { ok: false, error: 'txid must be a 64-character hex string.' };
+      if (p.rail === 'xsl-l1') {
+        if (typeof p.txid !== 'string' || !isHex64(p.txid.trim())) {
+          return { ok: false, error: 'xsl-l1 payment_sent requires a 64-character hex txid.' };
+        }
+        if (p.ecashToken !== undefined) {
+          if (typeof p.ecashToken !== 'string') {
+            return { ok: false, error: 'ecashToken must be a string.' };
+          }
+          const extracted = extractScashToken(p.ecashToken);
+          if (!extracted || !validateBearerScashToken(extracted).ok) {
+            return { ok: false, error: 'ecashToken must be a valid bearer scashA... token.' };
+          }
+        }
+      } else {
+        if (typeof p.ecashToken !== 'string') {
+          return { ok: false, error: 'xsl-ecash payment_sent requires a valid scashA... ecashToken.' };
+        }
+        const extracted = extractScashToken(p.ecashToken);
+        if (!extracted) {
+          return {
+            ok: false,
+            error: 'xsl-ecash payment_sent requires a valid scashA... ecashToken.',
+          };
+        }
+        const bearerCheck = validateBearerScashToken(extracted);
+        if (!bearerCheck.ok) {
+          return {
+            ok: false,
+            error: `xsl-ecash payment_sent ecashToken is invalid: ${bearerCheck.error}`,
+          };
+        }
+        if (p.txid !== undefined && (typeof p.txid !== 'string' || !isHex64(p.txid.trim()))) {
+          return { ok: false, error: 'txid must be a 64-character hex string.' };
+        }
       }
       if (p.note !== undefined && typeof p.note !== 'string') {
         return { ok: false, error: 'note must be a string.' };
@@ -458,7 +484,7 @@ export function validateOrderStepPayload(payload: unknown): ValidationResult {
 
     case 'payment_confirmed': {
       if (p.rail !== undefined && !isScrupleRail(p.rail)) {
-        return { ok: false, error: 'payment_confirmed rail must be "xsl-ecash".' };
+        return { ok: false, error: 'payment_confirmed rail must be "xsl-ecash" or "xsl-l1".' };
       }
       if (p.txid !== undefined && (typeof p.txid !== 'string' || !isHex64(p.txid.trim()))) {
         return { ok: false, error: 'payment_confirmed txid must be a 64-character hex string.' };
@@ -897,8 +923,14 @@ export function reduceOrderTimeline(
     switch (payload.type) {
       case 'order_accepted': {
         if (isMerchant && status === 'requested') {
+          const effectiveRail: ScrupleRail = payload.rail ?? rail;
+          // Privacy & settlement invariant: on-chain orders require the seller to supply
+          // a fresh per-order receiving address at acceptance rather than reusing a static address.
+          if (effectiveRail === 'xsl-l1' && !payload.paymentAddress) {
+            break;
+          }
           status = 'accepted';
-          if (payload.rail) rail = payload.rail;
+          rail = effectiveRail;
           if (payload.paymentAddress) merchantPaymentAddress = payload.paymentAddress;
           const acceptedMints: string[] = [];
           if (payload.ecashMintUrl) acceptedMints.push(payload.ecashMintUrl);
@@ -927,7 +959,7 @@ export function reduceOrderTimeline(
       }
 
       case 'payment_sent': {
-        if (isBuyer && status === 'accepted') {
+        if (isBuyer && status === 'accepted' && payload.rail === rail) {
           status = 'payment_sent';
           rail = payload.rail;
           paymentTxid = payload.txid ?? paymentTxid;

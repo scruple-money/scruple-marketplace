@@ -336,9 +336,16 @@ export const ListingDetailPage: React.FC<{
           <aside className="listing-purchase-box">
             <div className="receipt">
               <div className={`stamp${stamp.toneClass}`}>{stamp.label}</div>
-              <div className="receipt-header">DIRECT SCRUPLE ECASH PAYMENT</div>
+              <div className="receipt-header">
+                {listing.acceptedRails.includes('xsl-ecash') &&
+                listing.acceptedRails.includes('xsl-l1')
+                  ? 'DIRECT SCRUPLE PAYMENT'
+                  : listing.acceptedRails.includes('xsl-l1')
+                    ? 'DIRECT ON-CHAIN SCRUPLE PAYMENT'
+                    : 'DIRECT SCRUPLE ECASH PAYMENT'}
+              </div>
 
-              {/* Price + eCash badge */}
+              {/* Price + accepted payment badges */}
               <div
                 style={{
                   display: 'flex',
@@ -350,7 +357,7 @@ export const ListingDetailPage: React.FC<{
                 }}
               >
                 <ScrupleAmount grains={listing.priceGrains} size="xl" showGrains />
-                <RailBadges rails={['xsl-ecash']} />
+                <RailBadges rails={listing.acceptedRails} />
               </div>
 
               {/* Action Buttons immediately below price so mobile shows CTA above the fold */}
@@ -390,7 +397,14 @@ export const ListingDetailPage: React.FC<{
                       disabled={!stamp.orderable}
                       onClick={() => onStartCheckout(listing)}
                     >
-                      {stamp.orderable ? 'ORDER WITH ECASH →' : stamp.label}
+                      {stamp.orderable
+                        ? listing.acceptedRails.includes('xsl-ecash') &&
+                          listing.acceptedRails.includes('xsl-l1')
+                          ? 'PLACE PRIVATE ORDER →'
+                          : listing.acceptedRails.includes('xsl-l1')
+                            ? 'ORDER ON-CHAIN (XSL) →'
+                            : 'ORDER WITH ECASH →'
+                        : stamp.label}
                     </button>
                     <a
                       href={messagesPath(listing.pubkey)}
@@ -442,7 +456,26 @@ export const ListingDetailPage: React.FC<{
                 )}
               </dl>
 
-              {effectiveMints.length > 0 && (
+              {listing.acceptedRails.includes('xsl-l1') && (
+                <div
+                  style={{
+                    marginBottom: '0.85rem',
+                    padding: '0.5rem 0.65rem',
+                    border: '1px solid var(--line)',
+                    background: 'var(--paper)',
+                  }}
+                >
+                  <div className="mono-micro muted" style={{ marginBottom: '0.2rem' }}>
+                    ON-CHAIN SCRUPLE (XSL)
+                  </div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--ink-2)', lineHeight: 1.45 }}>
+                    No static address reused — seller provides a fresh Scruple receiving address
+                    privately after you place your order.
+                  </div>
+                </div>
+              )}
+
+              {listing.acceptedRails.includes('xsl-ecash') && effectiveMints.length > 0 && (
                 <div
                   style={{
                     marginBottom: '0.85rem',
@@ -497,8 +530,8 @@ export const ListingDetailPage: React.FC<{
                   lineHeight: 1.45,
                 }}
               >
-                Direct eCash payment to seller · Your shipping address and order details are
-                end-to-end encrypted.
+                Direct peer-to-peer Scruple payment to seller · Your shipping address and order
+                details are end-to-end encrypted.
               </div>
             </div>
 

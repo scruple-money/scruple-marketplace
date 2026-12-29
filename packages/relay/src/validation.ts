@@ -14,7 +14,6 @@ import {
   parseOrderReceiptEvent,
   parseReviewEvent,
   parseReviewReplyEvent,
-  parseScrupleAddress,
   parseStallEvent,
   validateListingInput,
   validateOrderReceiptInput,
@@ -69,7 +68,7 @@ const ORDER_RECEIPT_FORBIDDEN_TAGS = new Set<string>([
   'notes',
 ]);
 
-const LEAKED_SECRET_VALUE_RE = /\b(?:scashA[A-Za-z0-9_-]{8,}|(?:t|d)?xsl1p[02-9ac-hj-np-z]{20,}|xsl1:[0-9a-fA-F]{64})\b/i;
+const LEAKED_SECRET_VALUE_RE = /\b(?:scashA[A-Za-z0-9_-]{8,}|(?:t|d)?xsl1[pz][02-9ac-hj-np-z]{20,}|xsl[12]:[0-9a-fA-F]{64})\b/i;
 
 function validateStallEvent(event: NostrEvent): MarketplaceEventValidationResult {
   const dTag = getTagValue(event.tags, 'd');
@@ -79,8 +78,19 @@ function validateStallEvent(event: NostrEvent): MarketplaceEventValidationResult
 
   for (const rail of getAllTagValues(event.tags, 'rail')) {
     if (!isScrupleRail(rail)) {
-      return { ok: false, reason: 'invalid: Scruple Marketplace accepts eCash (xsl-ecash) only' };
+      return {
+        ok: false,
+        reason: `invalid: unsupported payment rail "${rail}" on kind 30017 (allowed: xsl-ecash, xsl-l1)`,
+      };
     }
+  }
+
+  if (getAllTagValues(event.tags, 'xsl_address').some((v) => v.trim().length > 0)) {
+    return {
+      ok: false,
+      reason:
+        'invalid: static xsl_address tags are not allowed on kind 30017 to prevent address reuse; provide a fresh address privately per order',
+    };
   }
 
   const parsed = parseStallEvent(event);
@@ -94,10 +104,6 @@ function validateStallEvent(event: NostrEvent): MarketplaceEventValidationResult
   const rawAvatar = getTagValue(event.tags, 'avatar');
   if (rawAvatar && !isValidMediaUrl(rawAvatar)) {
     return { ok: false, reason: 'invalid: invalid avatar URL on kind 30017' };
-  }
-  const rawAddr = getTagValue(event.tags, 'xsl_address');
-  if (rawAddr && !parseScrupleAddress(rawAddr).ok) {
-    return { ok: false, reason: 'invalid: invalid xsl_address on kind 30017' };
   }
   for (const mint of getAllTagValues(event.tags, 'ecash_mint')) {
     if (!isValidMintUrl(mint)) {
@@ -132,8 +138,19 @@ function validateStallEvent(event: NostrEvent): MarketplaceEventValidationResult
 function validateListingEvent(event: NostrEvent): MarketplaceEventValidationResult {
   for (const rail of getAllTagValues(event.tags, 'rail')) {
     if (!isScrupleRail(rail)) {
-      return { ok: false, reason: 'invalid: Scruple Marketplace accepts eCash (xsl-ecash) only' };
+      return {
+        ok: false,
+        reason: `invalid: unsupported payment rail "${rail}" on kind 30402 (allowed: xsl-ecash, xsl-l1)`,
+      };
     }
+  }
+
+  if (getAllTagValues(event.tags, 'xsl_address').some((v) => v.trim().length > 0)) {
+    return {
+      ok: false,
+      reason:
+        'invalid: static xsl_address tags are not allowed on kind 30402 to prevent address reuse; provide a fresh address privately per order',
+    };
   }
 
   const parsed = parseListingEvent(event);
@@ -188,11 +205,6 @@ function validateListingEvent(event: NostrEvent): MarketplaceEventValidationResu
     if (!isValidMediaUrl(img)) {
       return { ok: false, reason: 'invalid: invalid listing image URL on kind 30402' };
     }
-  }
-
-  const rawAddr = getTagValue(event.tags, 'xsl_address');
-  if (rawAddr && !parseScrupleAddress(rawAddr).ok) {
-    return { ok: false, reason: 'invalid: invalid xsl_address on kind 30402' };
   }
 
   for (const mint of getAllTagValues(event.tags, 'ecash_mint')) {

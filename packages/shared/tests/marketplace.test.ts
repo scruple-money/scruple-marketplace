@@ -89,8 +89,8 @@ describe('Nostr Utilities & Marketplace Constants', () => {
     expect(del.tags).toContainEqual(['k', '30402']);
   });
 
-  it('defines diverse 30-category physical and digital/service taxonomy with eCash-only settlement', () => {
-    expect(SCRUPLE_RAILS).toEqual(['xsl-ecash']);
+  it('defines diverse 30-category physical and digital/service taxonomy with eCash and on-chain settlement', () => {
+    expect(SCRUPLE_RAILS).toEqual(['xsl-ecash', 'xsl-l1']);
     expect(LISTING_TYPES).toEqual(['physical', 'digital', 'service']);
     expect(LISTING_STATUSES).toEqual(['active', 'paused', 'sold']);
     expect(PHYSICAL_CONDITIONS).toEqual(['new', 'like-new', 'used', 'handmade']);
@@ -128,8 +128,7 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
       shippingPolicy: 'Ships within 48h via tracked parcel.',
       returnPolicy: '14-day replacement for DOA units.',
       responseTime: 'Within 12 hours',
-      acceptedRails: ['xsl-ecash'],
-      xslAddress: merchantAddr,
+      acceptedRails: ['xsl-ecash', 'xsl-l1'],
       ecashMints: ['https://scruple.grownostr.org/'],
       website: 'https://scruple.money',
     });
@@ -139,11 +138,11 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
     expect(parsed).not.toBeNull();
     expect(parsed!.stallId).toBe('workshop');
     expect(parsed!.name).toBe('Apothecary Hardware Works');
-    expect(parsed!.acceptedRails).toEqual(['xsl-ecash']);
-    expect(parsed!.xslAddress).toBe(merchantAddr);
+    expect(parsed!.acceptedRails).toEqual(['xsl-ecash', 'xsl-l1']);
+    expect(parsed!.xslAddress).toBeNull();
     expect(parsed!.ecashMints).toEqual(['https://scruple.grownostr.org']);
 
-    // NIP-15 JSON interop fallback (defaults to xsl-ecash)
+    // NIP-15 JSON interop fallback (defaults to both rails)
     const nip15 = finalizeEvent(
       {
         kind: NOSTR_KINDS.MERCHANT_STALL,
@@ -156,23 +155,26 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
     const parsedNip15 = parseStallEvent(nip15);
     expect(parsedNip15?.name).toBe('Legacy NIP-15 Shop');
     expect(parsedNip15?.description).toBe('Hello Nostr');
-    expect(parsedNip15?.acceptedRails).toEqual(['xsl-ecash']);
+    expect(parsedNip15?.acceptedRails).toEqual(['xsl-ecash', 'xsl-l1']);
 
-    // L1-only stall event is rejected by parser; dual-rail legacy event normalizes to xsl-ecash
+    // On-chain-only and dual-rail stalls both parse cleanly; legacy xsl_address is stripped for privacy
     const l1OnlyStall = finalizeEvent(
       {
         kind: NOSTR_KINDS.MERCHANT_STALL,
         created_at: Math.floor(Date.now() / 1000),
         tags: [
           ['d', 'l1-shop'],
-          ['name', 'L1 Only Shop'],
+          ['name', 'On-Chain Only Shop'],
           ['rail', 'xsl-l1'],
+          ['xsl_address', merchantAddr],
         ],
-        content: 'L1 only',
+        content: 'On-chain only',
       },
       merchantSk,
     );
-    expect(parseStallEvent(l1OnlyStall)).toBeNull();
+    const parsedL1Stall = parseStallEvent(l1OnlyStall);
+    expect(parsedL1Stall?.acceptedRails).toEqual(['xsl-l1']);
+    expect(parsedL1Stall?.xslAddress).toBeNull();
 
     const dualRailStall = finalizeEvent(
       {
@@ -180,7 +182,7 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
         created_at: Math.floor(Date.now() / 1000),
         tags: [
           ['d', 'dual-shop'],
-          ['name', 'Legacy Dual Rail Shop'],
+          ['name', 'Dual Rail Shop'],
           ['rail', 'xsl-l1'],
           ['rail', 'xsl-ecash'],
         ],
@@ -188,18 +190,35 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
       },
       merchantSk,
     );
-    expect(parseStallEvent(dualRailStall)?.acceptedRails).toEqual(['xsl-ecash']);
+    expect(parseStallEvent(dualRailStall)?.acceptedRails).toEqual(['xsl-l1', 'xsl-ecash']);
+
+    // Unsupported rail only is rejected by parser
+    const badRailStall = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.MERCHANT_STALL,
+        created_at: Math.floor(Date.now() / 1000),
+        tags: [
+          ['d', 'bad-shop'],
+          ['name', 'Unsupported Rail Shop'],
+          ['rail', 'btc-ln'],
+        ],
+        content: 'Unsupported',
+      },
+      merchantSk,
+    );
+    expect(parseStallEvent(badRailStall)).toBeNull();
 
     expect(validateStallInput({ name: 'X' }).ok).toBe(false);
+    // Static public xslAddress is strictly rejected to prevent address reuse
+    expect(validateStallInput({ name: 'Good Shop', xslAddress: merchantAddr }).ok).toBe(false);
     expect(validateStallInput({ name: 'Good Shop', xslAddress: 'not-an-address' }).ok).toBe(false);
-    const l1StallValidation = validateStallInput({
-      name: 'Good Shop',
-      acceptedRails: ['xsl-l1' as unknown as 'xsl-ecash'],
-    });
-    expect(l1StallValidation).toEqual({
-      ok: false,
-      error: 'Scruple Marketplace accepts eCash payments only.',
-    });
+    expect(validateStallInput({ name: 'Good Shop', acceptedRails: ['xsl-l1'] }).ok).toBe(true);
+    expect(
+      validateStallInput({
+        name: 'Good Shop',
+        acceptedRails: ['btc-ln' as unknown as 'xsl-ecash'],
+      }).ok,
+    ).toBe(false);
   });
 
   it('builds and parses physical & digital/service MarketplaceListings (kind: 30402)', () => {
@@ -211,7 +230,7 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
       listingType: 'physical',
       category: 'hardware-electronics',
       priceGrains: 125_000_000, // 1.25 XSL
-      acceptedRails: ['xsl-ecash'],
+      acceptedRails: ['xsl-ecash', 'xsl-l1'],
       status: 'active',
       stock: 8,
       condition: 'new',
@@ -238,7 +257,6 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
         { label: 'Material', value: '6061-T6 Aluminum' },
         { label: 'Weight', value: '640g' },
       ],
-      xslAddress: merchantAddr,
       ecashMints: ['https://scruple.grownostr.org'],
       tags: ['hardware', 'node', 'cnc'],
     });
@@ -303,24 +321,27 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
     );
     const parsedExt = parseListingEvent(externalNip99);
     expect(parsedExt?.priceGrains).toBe(75_000_000);
-    expect(parsedExt?.acceptedRails).toEqual(['xsl-ecash']);
+    expect(parsedExt?.acceptedRails).toEqual(['xsl-ecash', 'xsl-l1']);
 
-    // L1-only listing event rejected by parser; legacy dual-rail listing normalizes to xsl-ecash
+    // On-chain-only and dual-rail listings parse cleanly; legacy static xsl_address is stripped
     const l1OnlyListing = finalizeEvent(
       {
         kind: NOSTR_KINDS.LISTING,
         created_at: 1700000100,
         tags: [
           ['d', 'l1-only-item'],
-          ['title', 'L1 Only Item'],
+          ['title', 'On-Chain Only Item'],
           ['price', '1.0', 'XSL'],
           ['rail', 'xsl-l1'],
+          ['xsl_address', merchantAddr],
         ],
-        content: 'L1 only',
+        content: 'On-chain only',
       },
       merchantSk,
     );
-    expect(parseListingEvent(l1OnlyListing)).toBeNull();
+    const parsedL1Only = parseListingEvent(l1OnlyListing);
+    expect(parsedL1Only?.acceptedRails).toEqual(['xsl-l1']);
+    expect(parsedL1Only?.xslAddress).toBeNull();
 
     const dualRailListing = finalizeEvent(
       {
@@ -328,18 +349,18 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
         created_at: 1700000100,
         tags: [
           ['d', 'dual-rail-item'],
-          ['title', 'Legacy Dual Rail Item'],
+          ['title', 'Dual Rail Item'],
           ['price', '1.0', 'XSL'],
           ['rail', 'xsl-l1'],
           ['rail', 'xsl-ecash'],
         ],
-        content: 'Legacy dual rail',
+        content: 'Dual rail',
       },
       merchantSk,
     );
-    expect(parseListingEvent(dualRailListing)?.acceptedRails).toEqual(['xsl-ecash']);
+    expect(parseListingEvent(dualRailListing)?.acceptedRails).toEqual(['xsl-l1', 'xsl-ecash']);
 
-    // Validation catches bad inputs including non-eCash rails
+    // Validation catches bad inputs including static xslAddress & unsupported rails
     expect(
       validateListingInput({
         slug: 'bad slug!',
@@ -364,18 +385,38 @@ describe('Merchant Stall, Listing, Receipt, Review & Reply Builders / Parsers', 
     ).toBe(false);
     expect(
       validateListingInput({
-        slug: 'l1-rejected',
-        title: 'Valid Title',
+        slug: 'l1-allowed',
+        title: 'Valid On-Chain Listing',
         description: 'desc',
         listingType: 'physical',
         category: 'food-coffee-tea',
-        priceGrains: 1000,
-        acceptedRails: ['xsl-l1' as unknown as 'xsl-ecash'],
-      }),
-    ).toEqual({
-      ok: false,
-      error: 'Scruple Marketplace accepts eCash payments only.',
-    });
+        priceGrains: 100_000,
+        acceptedRails: ['xsl-l1'],
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateListingInput({
+        slug: 'static-addr-rejected',
+        title: 'Static Address Attempt',
+        description: 'desc',
+        listingType: 'physical',
+        category: 'food-coffee-tea',
+        priceGrains: 100_000,
+        acceptedRails: ['xsl-l1'],
+        xslAddress: merchantAddr,
+      }).ok,
+    ).toBe(false);
+    expect(
+      validateListingInput({
+        slug: 'bad-rail',
+        title: 'Bad Rail Listing',
+        description: 'desc',
+        listingType: 'physical',
+        category: 'food-coffee-tea',
+        priceGrains: 100_000,
+        acceptedRails: ['btc-ln' as unknown as 'xsl-ecash'],
+      }).ok,
+    ).toBe(false);
   });
 
   it('enforces privacy invariants on OrderReceipt (kind: 30403) and parses Reviews (30404) & Replies (30405)', () => {

@@ -1088,16 +1088,16 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         handle: 'barrystudio',
         displayName: "Barry's Engineering Studio",
         nip05: 'barry@marketplace.scruple.money',
-        tagline: 'Fixed-scope software engineering, brand design & starter kits paid in Scruple eCash.',
+        tagline: 'Fixed-scope software engineering, brand design & starter kits paid in Scruple.',
         about:
-          'Independent full-stack TypeScript, Rust, and brand design practice. Fixed milestones, written deliverables, and instant Scruple eCash checkout.',
+          'Independent full-stack TypeScript, Rust, and brand design practice. Fixed milestones, written deliverables, and direct Scruple eCash or on-chain checkout.',
         location: 'Austin, TX (Remote Worldwide)',
         shippingOrigin: null,
         shippingPolicy: 'All engineering and design deliverables are shipped digitally via signed Git bundles, PR reviews, or encrypted archives.',
         returnPolicy: 'Every fixed-scope engagement includes one structured revision pass at no extra charge.',
         responseTime: 'Within 6 hours',
         website: 'https://scruple.money',
-        rails: ['xsl-ecash'] as const,
+        rails: ['xsl-ecash', 'xsl-l1'] as const,
         createdAt: anchor - 20 * DAY,
       },
       {
@@ -1117,7 +1117,7 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         returnPolicy: '30-day hardware replacement warranty for manufacturing defects. Open-source schematics included.',
         responseTime: 'Within 12 hours',
         website: 'https://scruple.money',
-        rails: ['xsl-ecash'] as const,
+        rails: ['xsl-ecash', 'xsl-l1'] as const,
         createdAt: anchor - 18 * DAY,
       },
       {
@@ -1137,7 +1137,7 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         returnPolicy: 'Damaged-in-transit items are replaced immediately upon photo verification.',
         responseTime: 'Within 24 hours',
         website: 'https://scruple.money',
-        rails: ['xsl-ecash'] as const,
+        rails: ['xsl-ecash', 'xsl-l1'] as const,
         createdAt: anchor - 16 * DAY,
       },
       {
@@ -1157,7 +1157,7 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
         returnPolicy: '14-day post-deployment stabilization support included with every ops package.',
         responseTime: 'Within 8 hours',
         website: 'https://scruple.money',
-        rails: ['xsl-ecash'] as const,
+        rails: ['xsl-ecash', 'xsl-l1'] as const,
         createdAt: anchor - 14 * DAY,
       },
     ];
@@ -1269,7 +1269,7 @@ export function seedDevDatabase(options: SeedDevOptions = {}): SeedDevSummary {
       );
     });
 
-    // 4. Seed 12 Diverse Approved Listings (kind: 30402) across 12 distinct categories (eCash-only)
+    // 4. Seed 12 Diverse Approved Listings (kind: 30402) across 12 distinct categories
     const listingSpecs: Array<{
       merchant: SeedIdentity;
       merchantName: string;
@@ -1307,7 +1307,7 @@ You receive a structured Markdown report categorized by severity (**Critical / H
           listingType: 'service',
           category: 'code-review-audit',
           priceGrains: 1_500_000_000, // 15 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           turnaround: '3 business days',
           deliverables: [
@@ -1351,7 +1351,7 @@ A complete fixed-price web build from visual system through production deploymen
           listingType: 'service',
           category: 'web-app-builds',
           priceGrains: 12_000_000_000, // 120 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           turnaround: '10 business days',
           deliverables: [
@@ -1394,7 +1394,7 @@ Everything a new storefront, software product, or independent studio needs to lo
           listingType: 'service',
           category: 'design-media',
           priceGrains: 4_800_000_000, // 48 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           turnaround: '5 business days',
           deliverables: [
@@ -1482,7 +1482,7 @@ Precision-cut from 3mm matte-anodized 6061 aluminum extrusion with stainless ste
           listingType: 'physical',
           category: 'hardware-electronics',
           priceGrains: 4_200_000_000, // 42 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           stock: 14,
           condition: 'new',
@@ -1537,7 +1537,7 @@ Struck from 4mm solid brass, hand-filled with Scruple sage cloisonné enamel (` 
           listingType: 'physical',
           category: 'art-collectibles',
           priceGrains: 450_000_000, // 4.5 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           stock: 37,
           condition: 'handmade',
@@ -1591,7 +1591,7 @@ Cut from breathable 310gsm garment-washed Belgian linen in archival olive drab. 
           listingType: 'physical',
           category: 'apparel-merch',
           priceGrains: 225_000_000, // 2.25 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           stock: 24,
           condition: 'new',
@@ -1648,7 +1648,7 @@ Typeset in Newsreader and JetBrains Mono with wide marginalia, complete protocol
           listingType: 'physical',
           category: 'books-print',
           priceGrains: 650_000_000, // 6.5 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           stock: 42,
           condition: 'new',
@@ -1700,7 +1700,7 @@ This heirloom desk set includes six precision-turned solid C360 brass calibratio
           listingType: 'physical',
           category: 'home-goods',
           priceGrains: 1_800_000_000, // 18 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-l1'],
           status: 'active',
           stock: 6,
           condition: 'handmade',
@@ -1754,7 +1754,7 @@ Sourced from high-elevation smallholder farms in Gedeb, Ethiopia and light-mediu
           listingType: 'physical',
           category: 'food-coffee-tea',
           priceGrains: 180_000_000, // 1.8 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           stock: 30,
           condition: 'new',
@@ -1810,7 +1810,7 @@ We configure and harden your dedicated Linux / Proxmox LXC or bare-metal servers
           listingType: 'service',
           category: 'consulting-ops',
           priceGrains: 6_000_000_000, // 60 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           turnaround: '4 business days',
           deliverables: [
@@ -1853,7 +1853,7 @@ A curated, battle-tested digital deployment bundle engineered for Node SQLite re
           listingType: 'digital',
           category: 'digital-downloads',
           priceGrains: 950_000_000, // 9.5 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           turnaround: 'Instant / 24h Q&A',
           deliverables: [
@@ -1925,7 +1925,7 @@ Hand-finished from aerospace-grade **2 mm Grade-5 Titanium (Ti-6Al-4V)** with a 
           listingType: 'physical',
           category: 'crafts-handmade',
           priceGrains: 650_000_000, // 6.5 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           stock: 14,
           condition: 'handmade',
@@ -1978,7 +1978,7 @@ Need your personal AI agents to interact cleanly with a Nostr relay, eCash store
           listingType: 'service',
           category: 'ai-automation',
           priceGrains: 4_200_000_000, // 42 XSL
-          acceptedRails: ['xsl-ecash'],
+          acceptedRails: ['xsl-ecash', 'xsl-l1'],
           status: 'active',
           turnaround: '5 business days',
           deliverables: [
