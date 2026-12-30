@@ -60,7 +60,6 @@ export const BrowsePage: React.FC<{
   const {
     listings,
     stalls,
-    verifiedOrders,
     publicLoaded,
     relayState,
     reconnectRelay,
@@ -284,34 +283,11 @@ export const BrowsePage: React.FC<{
   );
   useHydrateProfiles(merchantPubkeys);
 
-  // Active catalog stats for masthead ledger strip
+  // Active catalog listings for category & sidebar counts
   const activeListings = useMemo(
     () => combinedListings.filter((l) => l.status === 'active'),
     [combinedListings],
   );
-
-  const ledgerStats = useMemo(() => {
-    const merchantSet = new Set<string>();
-    let physicalCount = 0;
-    let digitalServiceCount = 0;
-
-    for (const stall of stalls) {
-      merchantSet.add(stall.pubkey);
-    }
-    for (const l of activeListings) {
-      merchantSet.add(l.pubkey);
-      if (l.listingType === 'physical') physicalCount += 1;
-      else digitalServiceCount += 1;
-    }
-
-    return {
-      activeCount: activeListings.length,
-      merchantCount: merchantSet.size,
-      physicalCount,
-      digitalServiceCount,
-      verifiedOrdersCount: verifiedOrders.size,
-    };
-  }, [activeListings, stalls, verifiedOrders]);
 
   // Live category counts across active listings
   const categoryCounts = useMemo(() => {
@@ -453,89 +429,82 @@ export const BrowsePage: React.FC<{
     }
   };
 
+  const isRelayOffline =
+    relayState.state === 'disconnected' || relayState.state === 'error';
+
   return (
     <>
-      {/* Archival Masthead (Compact above-the-fold bar on mobile <= 900px) */}
-      <section className="mkt-hero hero-grid-bg">
+      {/* Focused Search & List-an-Item Action Strip */}
+      <section className="mkt-hero">
         <div className="container">
-          <div className="mkt-hero-head">
-            <div style={{ minWidth: 0 }}>
-              <div className="eyebrow mkt-hero-eyebrow">PEER-TO-PEER SCRUPLE MARKETPLACE</div>
-              <h1 className="mkt-hero-title">
-                Direct commerce in <em>Scruple.</em>
-              </h1>
-              <p className="mkt-hero-lede">
-                Browse physical goods, digital products, and fixed-price services paid directly with{' '}
-                {SCRUPLE_SYMBOL} Scruple eCash or on-chain XSL. Private encrypted checkout, direct
-                payments, and verified reviews.
-              </p>
-            </div>
+          <h1 className="sr-only">
+            Scruple Marketplace — Buy &amp; Sell Goods and Services with Scruple
+          </h1>
 
-            <a
-              href={sellPath()}
-              className="btn btn-xs mkt-hero-mobile-sell"
-              onClick={(e) => goLink(e, sellPath())}
-            >
-              SELL +
-            </a>
+          <div className="mkt-search-cta-row">
+            <form className="mkt-hero-search" onSubmit={handleSearchSubmit} role="search">
+              <label htmlFor="catalog-search-input" className="sr-only">
+                Search Scruple Marketplace listings
+              </label>
+              <div className="mkt-search-box">
+                <svg
+                  className="mkt-search-icon"
+                  width="17"
+                  height="17"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="square"
+                  strokeLinejoin="miter"
+                  aria-hidden="true"
+                >
+                  <circle cx="11" cy="11" r="7" />
+                  <line x1="20" y1="20" x2="16.2" y2="16.2" />
+                </svg>
+                <input
+                  id="catalog-search-input"
+                  type="search"
+                  className="mkt-search-input"
+                  placeholder="Search physical goods, digital products, services, tags, or sellers…"
+                  value={queryText}
+                  onChange={(e) => setQueryText(e.target.value)}
+                />
+                {queryText.trim() && (
+                  <button
+                    type="button"
+                    className="mkt-search-clear-btn"
+                    aria-label="Clear search"
+                    onClick={() => setQueryText('')}
+                  >
+                    ×
+                  </button>
+                )}
+                <button type="submit" className="btn mkt-search-submit">
+                  {remoteSearching ? '…' : 'SEARCH'}
+                </button>
+              </div>
+            </form>
 
             <div className="mkt-hero-actions">
-              {relayState.state === 'connected' || relayState.state === 'authenticated' ? (
-                <span className="badge badge-olive" title="Connected to Scruple Marketplace">
-                  <span className="status-dot status-dot-olive" aria-hidden="true" />
-                  LIVE
-                </span>
-              ) : relayState.state === 'connecting' || relayState.state === 'authenticating' ? (
-                <span className="badge badge-gold">
-                  <span className="status-dot status-dot-gold status-dot-pulse" aria-hidden="true" />
-                  CONNECTING…
-                </span>
-              ) : (
+              {isRelayOffline && (
                 <button
                   type="button"
-                  className="btn btn-xs btn-rust-outline"
+                  className="btn btn-sm btn-rust-outline"
                   onClick={reconnectRelay}
                 >
                   OFFLINE · RECONNECT
                 </button>
               )}
-
               <a
                 href={sellPath()}
-                className="btn"
+                className="btn mkt-sell-cta"
                 onClick={(e) => goLink(e, sellPath())}
               >
-                LIST AN ITEM OR SERVICE →
+                + LIST AN ITEM →
               </a>
             </div>
           </div>
-
-          {/* Search Bar */}
-          <form className="mkt-hero-search" onSubmit={handleSearchSubmit} role="search">
-            <label htmlFor="catalog-search-input" className="sr-only">
-              Search Scruple Marketplace listings
-            </label>
-            <input
-              id="catalog-search-input"
-              type="search"
-              className="input"
-              placeholder="Search goods, services, tags, or sellers…"
-              value={queryText}
-              onChange={(e) => setQueryText(e.target.value)}
-            />
-            {queryText.trim() && (
-              <button
-                type="button"
-                className="btn btn-sm btn-ghost mkt-search-clear-btn"
-                onClick={() => setQueryText('')}
-              >
-                CLEAR
-              </button>
-            )}
-            <button type="submit" className="btn btn-sm">
-              {remoteSearching ? '…' : 'SEARCH'}
-            </button>
-          </form>
 
           {/* Mobile Horizontal Swipeable Quick-Pills (<= 900px) */}
           <nav className="mkt-mobile-pills" aria-label="Quick categories">
@@ -607,35 +576,6 @@ export const BrowsePage: React.FC<{
               );
             })}
           </nav>
-
-          {/* 4-Column Market Ledger Strip (Desktop > 900px) */}
-          <div className="mkt-ledger-strip" aria-label="Marketplace live statistics">
-            <div className="mkt-ledger-cell">
-              <span className="mkt-ledger-label">ACTIVE LISTINGS</span>
-              <span className="mkt-ledger-val">{formatCount(ledgerStats.activeCount)}</span>
-              <span className="mkt-ledger-sub">AVAILABLE NOW</span>
-            </div>
-            <div className="mkt-ledger-cell">
-              <span className="mkt-ledger-label">SELLERS</span>
-              <span className="mkt-ledger-val">{formatCount(ledgerStats.merchantCount)}</span>
-              <span className="mkt-ledger-sub">INDEPENDENT SELLERS</span>
-            </div>
-            <div className="mkt-ledger-cell">
-              <span className="mkt-ledger-label">PHYSICAL / DIGITAL &amp; SERVICES</span>
-              <span className="mkt-ledger-val">
-                {formatCount(ledgerStats.physicalCount)} /{' '}
-                {formatCount(ledgerStats.digitalServiceCount)}
-              </span>
-              <span className="mkt-ledger-sub">GOODS · FIXED SERVICES</span>
-            </div>
-            <div className="mkt-ledger-cell">
-              <span className="mkt-ledger-label">VERIFIED PURCHASES</span>
-              <span className="mkt-ledger-val">
-                {formatCount(ledgerStats.verifiedOrdersCount)}
-              </span>
-              <span className="mkt-ledger-sub">CONFIRMED BY BUYER &amp; SELLER</span>
-            </div>
-          </div>
         </div>
       </section>
 
@@ -651,9 +591,28 @@ export const BrowsePage: React.FC<{
                 onChange={setFilters}
                 onReset={resetAllFilters}
                 categoryCounts={categoryCounts}
-                totalActiveCount={ledgerStats.activeCount}
+                totalActiveCount={activeListings.length}
                 hasActiveFilters={hasActiveFilters}
               />
+
+              <div className="mkt-sidebar-sell-card">
+                <div className="mono-micro" style={{ color: 'var(--rust)' }}>
+                  SELL FOR SCRUPLE
+                </div>
+                <div className="mkt-sidebar-sell-title">Have something to sell?</div>
+                <p className="mkt-sidebar-sell-copy">
+                  List physical goods, digital products, or fixed-price services and get paid
+                  directly in {SCRUPLE_SYMBOL} Scruple.
+                </p>
+                <a
+                  href={sellPath()}
+                  className="btn btn-sm mkt-sell-cta"
+                  style={{ width: '100%' }}
+                  onClick={(e) => goLink(e, sellPath())}
+                >
+                  LIST AN ITEM OR SERVICE →
+                </a>
+              </div>
             </div>
 
             <div style={{ minWidth: 0 }}>
@@ -891,15 +850,36 @@ export const BrowsePage: React.FC<{
                   }
                 />
               ) : (
-                <div className="listing-grid">
-                  {filteredListings.map((listing) => (
-                    <ListingCard
-                      key={listing.addressTag}
-                      listing={listing}
-                      onNavigate={onNavigate}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div className="listing-grid">
+                    {filteredListings.map((listing) => (
+                      <ListingCard
+                        key={listing.addressTag}
+                        listing={listing}
+                        onNavigate={onNavigate}
+                      />
+                    ))}
+                  </div>
+
+                  <div className="mkt-bottom-sell-banner">
+                    <div>
+                      <div className="mono-micro" style={{ color: 'var(--rust)' }}>
+                        SELL ON SCRUPLE MARKETPLACE
+                      </div>
+                      <div className="mkt-bottom-sell-text">
+                        List physical goods, digital products, or fixed-price services and get paid
+                        directly in {SCRUPLE_SYMBOL} Scruple.
+                      </div>
+                    </div>
+                    <a
+                      href={sellPath()}
+                      className="btn btn-sm mkt-sell-cta"
+                      onClick={(e) => goLink(e, sellPath())}
+                    >
+                      + LIST AN ITEM →
+                    </a>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -947,7 +927,7 @@ export const BrowsePage: React.FC<{
                 onChange={setFilters}
                 onReset={resetAllFilters}
                 categoryCounts={categoryCounts}
-                totalActiveCount={ledgerStats.activeCount}
+                totalActiveCount={activeListings.length}
                 hasActiveFilters={hasActiveFilters}
                 inDrawer
               />
