@@ -1,4 +1,4 @@
-import { nip19 } from 'nostr-tools';
+import { getEventHash, nip19, verifyEvent } from 'nostr-tools';
 
 export const NOSTR_KINDS = {
   METADATA: 0,
@@ -7,6 +7,7 @@ export const NOSTR_KINDS = {
   PRIVATE_DM: 14,
   GIFT_WRAP: 1059,
   ORDER_STEP: 1420,
+  DM_RELAY_LIST: 10050,
   AUTH: 22242,
   BLOSSOM_AUTH: 24242,
   MERCHANT_STALL: 30017,
@@ -36,6 +37,24 @@ export const DEFAULT_PROFILE_RELAYS: readonly string[] = [
   'wss://relay.primal.net',
   'wss://indexer.coracle.social',
 ];
+
+/** Default public discovery relays queried for NIP-17 `kind: 10050` DM relay lists. */
+export const DEFAULT_DM_DISCOVERY_RELAYS: readonly string[] = [
+  'wss://relay.damus.io',
+  'wss://relay.primal.net',
+  'wss://nos.lol',
+  'wss://indexer.coracle.social',
+  'wss://relay.ditto.pub',
+];
+
+export const MAX_DM_RELAYS_PER_USER = 20;
+
+export interface DmRelayList {
+  pubkey: string;
+  relays: string[];
+  createdAt: number;
+  eventId: string;
+}
 
 export interface NostrEvent {
   id: string;
@@ -305,4 +324,102 @@ export function buildDeletionTemplate(input: {
     tags,
     content: input.reason ?? '',
   };
+}
+
+function verifyNostrEventSignature(event: NostrEvent): boolean {
+  if (
+    !event ||
+    typeof event.id !== 'string' ||
+    typeof event.pubkey !== 'string' ||
+    typeof event.sig !== 'string' ||
+    typeof event.content !== 'string' ||
+    typeof event.created_at !== 'number' ||
+    !Number.isSafeInteger(event.created_at) ||
+    !Array.isArray(event.tags)
+  ) {
+    return false;
+  }
+  try {
+    const clean: NostrEvent = {
+      id: event.id,
+      pubkey: event.pubkey,
+      created_at: event.created_at,
+      kind: event.kind,
+      tags: event.tags.map((t) => [...t]),
+      content: event.content,
+      sig: event.sig,
+    };
+    return getEventHash(clean) === clean.id && verifyEvent(clean) === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Parse a NIP-17 DM relay list (`kind: 10050`) event into normalized, deduplicated
+ * WebSocket relay URLs (preserving order, capped at `MAX_DM_RELAYS_PER_USER`).
+ */
+export function parseDmRelayListEvent(event: NostrEvent): DmRelayList | null {
+  if (!event || event.kind !== NOSTR_KINDS.DM_RELAY_LIST) return null;
+  const pubkey = normalizePubkey(event.pubkey);
+  if (!pubkey) return null;
+  if (typeof event.id !== 'string' || !event.id.trim()) return null;
+  if (typeof event.created_at !== 'number' || !Number.isSafeInteger(event.created_at)) return null;
+  if (!Array.isArray(event.tags)) return null;
+
+  const relays: string[] = [];
+  const seen = new Set<string>();
+  for (const tag of event.tags) {
+    if (!Array.isArray(tag) || tag.length < 2 || tag[0] !== 'relay') continue;
+    const normalized = normalizeRelayUrl(tag[1]);
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    relays.push(normalized);
+    if (relays.length >= MAX_DM_RELAYS_PER_USER) break;
+  }
+
+  return {
+    pubkey,
+    relays,
+    createdAt: event.created_at,
+    eventId: event.id.toLowerCase(),
+  };
+}
+
+/**
+ * Select the single newest valid NIP-17 `kind: 10050` DM relay list for `targetPubkey`
+ * across events collected from discovery relays (NIP-01 replaceable semantics:
+ * highest `created_at`, tie-breaking on lexicographically lowest `id`).
+ *
+ * Verifies canonical event hash and BIP-340 Schnorr signature by default so relays
+ * cannot spoof a user's DM relay list.
+ */
+export function selectLatestDmRelayList(
+  events: readonly NostrEvent[],
+  targetPubkey: string,
+  options?: { verifySignatures?: boolean },
+): DmRelayList | null {
+  const normTarget = normalizePubkey(targetPubkey);
+  if (!normTarget || !Array.isArray(events) || events.length === 0) return null;
+  const shouldVerify = options?.verifySignatures !== false;
+
+  let winner: DmRelayList | null = null;
+  for (const ev of events) {
+    if (!ev || ev.kind !== NOSTR_KINDS.DM_RELAY_LIST) continue;
+    if (normalizePubkey(ev.pubkey) !== normTarget) continue;
+    if (shouldVerify && !verifyNostrEventSignature(ev)) continue;
+
+    const parsed = parseDmRelayListEvent(ev);
+    if (!parsed) continue;
+
+    if (
+      !winner ||
+      parsed.createdAt > winner.createdAt ||
+      (parsed.createdAt === winner.createdAt && parsed.eventId < winner.eventId)
+    ) {
+      winner = parsed;
+    }
+  }
+
+  return winner;
 }

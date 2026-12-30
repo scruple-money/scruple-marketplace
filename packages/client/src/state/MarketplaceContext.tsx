@@ -62,6 +62,7 @@ import {
   fetchChainTx,
   fetchMySubmissions,
 } from '../lib/api-client';
+import { dmRelayClient } from '../lib/dm-relays';
 import {
   createDmWraps,
   createOrderStepWraps,
@@ -124,6 +125,7 @@ export interface MarketplaceContextValue {
     counterpartyPubkey: string,
     payload: OrderStepPayload,
   ) => Promise<OrderStepEvent>;
+  prefetchDmRelays?: (pubkeys: readonly string[]) => void;
   publishOrderReceipt: (input: OrderReceiptInput) => Promise<OrderReceipt>;
   publishReview: (input: MarketplaceReviewInput) => Promise<MarketplaceReview>;
   publishReviewReply: (input: ReviewReplyInput) => Promise<ReviewReply>;
@@ -277,6 +279,9 @@ export const MarketplaceProvider: React.FC<{ children: React.ReactNode }> = ({ c
         }
         if (Array.isArray(loaded.profileRelays) && loaded.profileRelays.length > 0) {
           profilePool.setRelays(loaded.profileRelays);
+        }
+        if (Array.isArray(loaded.dmDiscoveryRelays) && loaded.dmDiscoveryRelays.length > 0) {
+          dmRelayClient.setDiscoveryRelays(loaded.dmDiscoveryRelays);
         }
         relayRef.current?.setRelayUrl(loaded.relayUrl);
       })
@@ -641,6 +646,33 @@ export const MarketplaceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     return deriveAllOrders(Array.from(orderStepsMap.values()), pubkey);
   }, [orderStepsMap, pubkey]);
 
+  const ordersRef = useRef<DerivedOrder[]>([]);
+  ordersRef.current = orders;
+
+  const prefetchDmRelays = useCallback((pubkeys: readonly string[]) => {
+    if (!pubkeys || pubkeys.length === 0) return;
+    dmRelayClient.prefetch(pubkeys);
+  }, []);
+
+  // Warm counterparty NIP-17 DM relays (kind: 10050) for active orders so status notifications send promptly
+  useEffect(() => {
+    if (!pubkey || !supportsNip44 || orders.length === 0) return;
+    const activePeers: string[] = [];
+    for (const order of orders) {
+      if (
+        order.counterpartyPubkey &&
+        order.status !== 'completed' &&
+        order.status !== 'declined' &&
+        order.status !== 'cancelled'
+      ) {
+        activePeers.push(order.counterpartyPubkey);
+      }
+    }
+    if (activePeers.length > 0) {
+      dmRelayClient.prefetch(activePeers);
+    }
+  }, [orders, pubkey, supportsNip44]);
+
   // Derived DM threads grouped by peer
   const dmThreads = useMemo<DmThread[]>(() => {
     if (!pubkey) return [];
@@ -881,6 +913,9 @@ export const MarketplaceProvider: React.FC<{ children: React.ReactNode }> = ({ c
       if (!supportsNip44) {
         throw new Error('Active signer must support NIP-44 encryption for private orders.');
       }
+      const existingOrder =
+        ordersRef.current.find((o) => o.orderId === payload.orderId.trim()) ?? null;
+
       const bundle = await createOrderStepWraps(signer, pubkey, counterpartyPubkey, payload);
       for (const wrap of bundle.wraps) {
         seenWrapIdsRef.current.add(wrap.id);
@@ -891,6 +926,25 @@ export const MarketplaceProvider: React.FC<{ children: React.ReactNode }> = ({ c
         next.set(bundle.step.id, bundle.step);
         return next;
       });
+
+      // Best-effort NIP-17 DM notification to the counterparty's published kind: 10050 DM relays
+      // for order status updates (never fails or rolls back the saved marketplace order step).
+      const publicOrigin =
+        typeof window !== 'undefined' && window.location?.origin ? window.location.origin : null;
+      try {
+        await dmRelayClient.notifyOrderStatusUpdate({
+          signer,
+          senderPubkey: pubkey,
+          counterpartyPubkey,
+          payload: bundle.step.payload,
+          order: existingOrder,
+          publicOrigin,
+          createdAt: bundle.step.createdAt,
+        });
+      } catch (err) {
+        console.warn('NIP-17 order status notification failed:', err);
+      }
+
       return bundle.step;
     },
     [signer, pubkey, supportsNip44],
@@ -1167,6 +1221,7 @@ export const MarketplaceProvider: React.FC<{ children: React.ReactNode }> = ({ c
     publishListing,
     deleteListing,
     sendOrderStep,
+    prefetchDmRelays,
     publishOrderReceipt,
     publishReview,
     publishReviewReply,

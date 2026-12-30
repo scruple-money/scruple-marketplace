@@ -1,4 +1,5 @@
 import {
+  DEFAULT_DM_DISCOVERY_RELAYS,
   DEFAULT_MAINNET_ECASH_MINTS,
   DEFAULT_MODERATION_POLICY,
   DEFAULT_PROFILE_RELAYS,
@@ -179,6 +180,7 @@ export function buildDefaultAppConfig(): AppConfigResponse {
     defaultEcashMints: [...DEFAULT_MAINNET_ECASH_MINTS],
     explorerUrl: 'https://explorer.scruple.money',
     profileRelays: [...DEFAULT_PROFILE_RELAYS],
+    dmDiscoveryRelays: [...DEFAULT_DM_DISCOVERY_RELAYS],
     categories: [...MARKETPLACE_CATEGORIES],
     devMode: false,
     requireNip70: false,

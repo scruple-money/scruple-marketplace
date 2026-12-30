@@ -20,7 +20,7 @@ import {
   normalizePubkey,
   type UnsignedEventTemplate,
 } from './nostr.js';
-import { isHex64, parseScrupleAddress } from './scruple-address.js';
+import { formatPriceXsl, isHex64, parseScrupleAddress } from './scruple-address.js';
 
 export const ORDER_STEP_TYPES = [
   'order_created',
@@ -1112,4 +1112,295 @@ export function deriveAllOrders(
     if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
     return b.createdAt - a.createdAt;
   });
+}
+
+// ---------------------------------------------------------------------------
+// Order Status NIP-17 DM Notification Helpers
+// ---------------------------------------------------------------------------
+
+export type OrderStatusUpdateStepType = Exclude<OrderStepType, 'order_note'>;
+
+export interface OrderStatusNotification {
+  orderId: string;
+  stepType: OrderStatusUpdateStepType;
+  status: OrderStatus;
+  recipientPubkey: string;
+  recipientRole: 'buyer' | 'merchant';
+  content: string;
+}
+
+export interface BuildOrderStatusNotificationInput {
+  payload: OrderStepPayload;
+  senderPubkey: string;
+  fallbackCounterpartyPubkey?: string | null;
+  order?: DerivedOrder | null;
+  publicOrigin?: string | null;
+}
+
+/**
+ * Returns `true` when an order step changes the status of an order
+ * (every step except `order_note`).
+ */
+export function isOrderStatusUpdateStep(
+  payload: Pick<OrderStepPayload, 'type'>,
+): payload is Exclude<OrderStepPayload, OrderStepNote> {
+  return payload.type !== 'order_note';
+}
+
+function formatNotificationRail(rail: ScrupleRail): string {
+  return rail === 'xsl-l1' ? 'On-Chain XSL' : 'Scruple eCash';
+}
+
+function sanitizeNotificationSnippet(text: string | undefined, maxLen = 240): string | null {
+  if (typeof text !== 'string') return null;
+  const cleaned = text.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return null;
+  if (cleaned.length <= maxLen) return cleaned;
+  return `${cleaned.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function buildOrderDeepLink(publicOrigin: string | null | undefined, orderId: string): string | null {
+  if (typeof publicOrigin !== 'string') return null;
+  const trimmed = publicOrigin.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+    const basePath = parsed.pathname.replace(/\/+$/, '');
+    return `${parsed.origin}${basePath}/orders/${encodeURIComponent(orderId)}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Build a concise, privacy-safe NIP-17 DM notification for an order status change,
+ * targeting the appropriate counterparty (buyer or seller).
+ *
+ * Strict privacy invariants:
+ * - Returns `null` for non-status steps (`order_note`) or self-addressed updates.
+ * - Never embeds bearer `scashA...` eCash tokens, buyer street shipping addresses,
+ *   phone numbers, fresh per-order on-chain receive addresses, or raw L1 txids.
+ */
+export function buildOrderStatusNotification(
+  input: BuildOrderStatusNotificationInput,
+): OrderStatusNotification | null {
+  const { payload, order } = input;
+  if (!isOrderStatusUpdateStep(payload)) {
+    return null;
+  }
+
+  const normSender = normalizePubkey(input.senderPubkey);
+  if (!normSender) return null;
+
+  const fallbackPeer = normalizePubkey(input.fallbackCounterpartyPubkey ?? null);
+  const orderBuyer = order ? normalizePubkey(order.buyerPubkey) : null;
+  const orderMerchant = order ? normalizePubkey(order.merchantPubkey) : null;
+
+  let recipientPubkey: string | null = null;
+  let recipientRole: 'buyer' | 'merchant';
+  let status: OrderStatus;
+
+  switch (payload.type) {
+    case 'order_created':
+      recipientPubkey = normalizePubkey(payload.merchantPubkey);
+      recipientRole = 'merchant';
+      status = 'requested';
+      break;
+    case 'order_accepted':
+      recipientPubkey = orderBuyer ?? fallbackPeer;
+      recipientRole = 'buyer';
+      status = 'accepted';
+      break;
+    case 'order_declined':
+      recipientPubkey = orderBuyer ?? fallbackPeer;
+      recipientRole = 'buyer';
+      status = 'declined';
+      break;
+    case 'payment_sent':
+      recipientPubkey = orderMerchant ?? fallbackPeer;
+      recipientRole = 'merchant';
+      status = 'payment_sent';
+      break;
+    case 'payment_confirmed':
+      recipientPubkey = orderBuyer ?? fallbackPeer;
+      recipientRole = 'buyer';
+      status = 'payment_confirmed';
+      break;
+    case 'order_fulfilled':
+      recipientPubkey = orderBuyer ?? fallbackPeer;
+      recipientRole = 'buyer';
+      status = 'fulfilled';
+      break;
+    case 'order_completed':
+      recipientPubkey = orderMerchant ?? fallbackPeer;
+      recipientRole = 'merchant';
+      status = 'completed';
+      break;
+    case 'order_cancelled':
+      if (orderBuyer && orderMerchant) {
+        if (normSender === orderBuyer) {
+          recipientPubkey = orderMerchant;
+          recipientRole = 'merchant';
+        } else if (normSender === orderMerchant) {
+          recipientPubkey = orderBuyer;
+          recipientRole = 'buyer';
+        } else {
+          recipientPubkey = fallbackPeer;
+          recipientRole = 'merchant';
+        }
+      } else {
+        recipientPubkey = fallbackPeer;
+        recipientRole = 'merchant';
+      }
+      status = 'cancelled';
+      break;
+  }
+
+  if (!recipientPubkey || recipientPubkey === normSender) {
+    return null;
+  }
+
+  const orderId = payload.orderId.trim();
+  const title =
+    payload.type === 'order_created'
+      ? payload.listingTitle.trim()
+      : (order?.listingTitle?.trim() || null);
+  const effectiveRail: ScrupleRail | null =
+    payload.type === 'order_created'
+      ? payload.rail
+      : payload.type === 'order_accepted' || payload.type === 'payment_confirmed'
+        ? (payload.rail ?? order?.rail ?? null)
+        : payload.type === 'payment_sent'
+          ? payload.rail
+          : (order?.rail ?? null);
+
+  const lines: string[] = [];
+
+  switch (payload.type) {
+    case 'order_created': {
+      lines.push('Scruple Marketplace — New Order Requested');
+      lines.push(`Item: ${payload.listingTitle.trim()} (Qty ${payload.quantity})`);
+      lines.push(
+        `Total: ${formatPriceXsl(payload.totalGrains, true)} via ${formatNotificationRail(payload.rail)}`,
+      );
+      lines.push(`Order ID: ${orderId}`);
+      lines.push('Next step: Open the order to review details and accept or decline.');
+      break;
+    }
+
+    case 'order_accepted': {
+      lines.push('Scruple Marketplace — Order Accepted');
+      if (title) lines.push(`Item: ${title}`);
+      lines.push(`Order ID: ${orderId}`);
+      if (effectiveRail) {
+        lines.push(`Payment method: ${formatNotificationRail(effectiveRail)}`);
+      }
+      const eta = sanitizeNotificationSnippet(payload.estimatedFulfillment, 140);
+      if (eta) lines.push(`Estimated fulfillment: ${eta}`);
+      const note = sanitizeNotificationSnippet(payload.merchantNote);
+      if (note) lines.push(`Seller note: ${note}`);
+      lines.push(
+        effectiveRail === 'xsl-l1'
+          ? 'Next step: Open the order to view the receive address and send payment.'
+          : 'Next step: Open the order to send your Scruple eCash payment.',
+      );
+      break;
+    }
+
+    case 'order_declined': {
+      lines.push('Scruple Marketplace — Order Declined');
+      if (title) lines.push(`Item: ${title}`);
+      lines.push(`Order ID: ${orderId}`);
+      const reason = sanitizeNotificationSnippet(payload.reason);
+      if (reason) lines.push(`Reason: ${reason}`);
+      break;
+    }
+
+    case 'payment_sent': {
+      lines.push('Scruple Marketplace — Payment Sent');
+      if (title) lines.push(`Item: ${title}`);
+      lines.push(`Order ID: ${orderId}`);
+      lines.push(`Payment method: ${formatNotificationRail(payload.rail)}`);
+      const amountGrains = payload.amountGrains ?? order?.totalGrains;
+      if (typeof amountGrains === 'number' && Number.isSafeInteger(amountGrains) && amountGrains > 0) {
+        lines.push(`Amount: ${formatPriceXsl(amountGrains, true)}`);
+      }
+      lines.push(
+        payload.rail === 'xsl-ecash'
+          ? 'Next step: Open the order to claim your Scruple eCash payment and confirm.'
+          : 'Next step: Open the order to verify the on-chain payment and confirm.',
+      );
+      break;
+    }
+
+    case 'payment_confirmed': {
+      lines.push('Scruple Marketplace — Payment Confirmed');
+      if (title) lines.push(`Item: ${title}`);
+      lines.push(`Order ID: ${orderId}`);
+      if (effectiveRail) {
+        lines.push(`Payment method: ${formatNotificationRail(effectiveRail)}`);
+      }
+      const note = sanitizeNotificationSnippet(payload.note);
+      if (note) lines.push(`Seller note: ${note}`);
+      lines.push('Next step: The seller has confirmed your payment and is preparing your order.');
+      break;
+    }
+
+    case 'order_fulfilled': {
+      lines.push('Scruple Marketplace — Order Fulfilled');
+      if (title) lines.push(`Item: ${title}`);
+      lines.push(`Order ID: ${orderId}`);
+      const carrier = sanitizeNotificationSnippet(payload.carrier, 120);
+      if (carrier) lines.push(`Carrier: ${carrier}`);
+      const tracking = sanitizeNotificationSnippet(payload.trackingNumber, 120);
+      if (tracking) lines.push(`Tracking: ${tracking}`);
+      lines.push(
+        'Next step: Open the order for full delivery details and confirm receipt once delivered.',
+      );
+      break;
+    }
+
+    case 'order_completed': {
+      lines.push('Scruple Marketplace — Order Completed');
+      if (title) lines.push(`Item: ${title}`);
+      lines.push(`Order ID: ${orderId}`);
+      const note = sanitizeNotificationSnippet(payload.note);
+      if (note) lines.push(`Buyer note: ${note}`);
+      lines.push(
+        'Next step: The buyer confirmed receipt. Open the order to publish a verified order receipt.',
+      );
+      break;
+    }
+
+    case 'order_cancelled': {
+      lines.push('Scruple Marketplace — Order Cancelled');
+      if (title) lines.push(`Item: ${title}`);
+      lines.push(`Order ID: ${orderId}`);
+      if (orderBuyer && orderMerchant) {
+        if (normSender === orderBuyer) {
+          lines.push('Cancelled by: Buyer');
+        } else if (normSender === orderMerchant) {
+          lines.push('Cancelled by: Seller');
+        }
+      }
+      const reason = sanitizeNotificationSnippet(payload.reason);
+      if (reason) lines.push(`Reason: ${reason}`);
+      break;
+    }
+  }
+
+  const orderUrl = buildOrderDeepLink(input.publicOrigin, orderId);
+  if (orderUrl) {
+    lines.push(`View order: ${orderUrl}`);
+  }
+
+  return {
+    orderId,
+    stepType: payload.type,
+    status,
+    recipientPubkey,
+    recipientRole,
+    content: lines.join('\n'),
+  };
 }

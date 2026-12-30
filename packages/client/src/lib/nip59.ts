@@ -61,6 +61,8 @@ export interface OrderStepWrapBundle {
 export interface WrapOptions {
   /** Attach NIP-70 `["-"]` tag to outer gift wrap when true (default false). */
   protect?: boolean;
+  /** Also create a self-addressed copy wrap for the sender (default true). */
+  includeSelfCopy?: boolean;
 }
 
 interface UnsignedRumor {
@@ -165,9 +167,9 @@ async function sealAndWrapRumorForPair(
   });
   const recipientWrap = wrapSealInGiftWrap(recipientSeal, normRecipient, options);
 
-  // 2. Self-copy seal & gift-wrap (skip duplicate if addressing self)
+  // 2. Self-copy seal & gift-wrap (skip duplicate if addressing self or explicitly disabled)
   let selfWrap: NostrEvent | null = null;
-  if (normRecipient !== normSender) {
+  if (options?.includeSelfCopy !== false && normRecipient !== normSender) {
     const encryptedForSelf = await signer.nip44Encrypt(normSender, serializedRumor);
     const selfSeal = await signer.signEvent({
       kind: NOSTR_KINDS.SEAL,

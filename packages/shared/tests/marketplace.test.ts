@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { finalizeEvent, generateSecretKey, getPublicKey, nip19 } from 'nostr-tools';
 import {
+  DEFAULT_DM_DISCOVERY_RELAYS,
   DEFAULT_PROFILE_RELAYS,
   LISTING_STATUSES,
   LISTING_TYPES,
   MARKETPLACE_CATEGORIES,
+  MAX_DM_RELAYS_PER_USER,
   NOSTR_KINDS,
   PHYSICAL_CONDITIONS,
   PUBLIC_MARKETPLACE_KINDS,
@@ -25,6 +27,7 @@ import {
   listingAddressTag,
   normalizePubkey,
   normalizeRelayUrl,
+  parseDmRelayListEvent,
   parseListingAddressTag,
   parseListingEvent,
   parseOrderReceiptEvent,
@@ -32,6 +35,7 @@ import {
   parseReviewReplyEvent,
   parseStallEvent,
   pubkeyToNpub,
+  selectLatestDmRelayList,
   truncateNpub,
   validateListingInput,
   validateReviewInput,
@@ -51,9 +55,17 @@ describe('Nostr Utilities & Marketplace Constants', () => {
     expect(NOSTR_KINDS.REVIEW_REPLY).toBe(30405);
     expect(NOSTR_KINDS.ORDER_STEP).toBe(1420);
     expect(NOSTR_KINDS.GIFT_WRAP).toBe(1059);
+    expect(NOSTR_KINDS.DM_RELAY_LIST).toBe(10050);
     expect(NOSTR_KINDS.BLOSSOM_AUTH).toBe(24242);
     expect(PUBLIC_MARKETPLACE_KINDS).not.toContain(NOSTR_KINDS.GIFT_WRAP);
     expect(DEFAULT_PROFILE_RELAYS).toContain('wss://purplepag.es');
+    expect(DEFAULT_DM_DISCOVERY_RELAYS).toEqual([
+      'wss://relay.damus.io',
+      'wss://relay.primal.net',
+      'wss://nos.lol',
+      'wss://indexer.coracle.social',
+      'wss://relay.ditto.pub',
+    ]);
 
     expect(normalizePubkey(pk)).toBe(pk);
     expect(normalizePubkey(npub)).toBe(pk);
@@ -105,6 +117,92 @@ describe('Nostr Utilities & Marketplace Constants', () => {
     expect(getCategoryBySlug('ai-automation')?.group).toBe('digital-service');
     expect(getCategoryBySlug('software-templates')?.group).toBe('digital-service');
     expect(REVIEW_TAGS.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it('parses and verifies NIP-17 kind: 10050 DM relay lists with NIP-01 replaceable selection', () => {
+    const otherSk = generateSecretKey();
+
+    const older = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.DM_RELAY_LIST,
+        created_at: 1_700_000_100,
+        tags: [
+          ['relay', 'wss://old.inbox.example/'],
+          ['relay', 'https://not-a-ws-relay.example'],
+        ],
+        content: '',
+      },
+      sk,
+    );
+
+    const newer = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.DM_RELAY_LIST,
+        created_at: 1_700_000_200,
+        tags: [
+          ['relay', 'WSS://Inbox.Nostr.Wine:443/'],
+          ['relay', 'wss://auth.nostr1.com'],
+          ['relay', 'wss://inbox.nostr.wine'], // duplicate after normalization
+          ['r', 'wss://ignored-nip65-tag.example'],
+        ],
+        content: '',
+      },
+      sk,
+    );
+
+    const forged = {
+      ...newer,
+      created_at: 1_700_000_999,
+      tags: [['relay', 'wss://evil.relay.example']],
+    };
+
+    const differentAuthor = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.DM_RELAY_LIST,
+        created_at: 1_700_000_999,
+        tags: [['relay', 'wss://someone-else.example']],
+        content: '',
+      },
+      otherSk,
+    );
+
+    const parsedNewer = parseDmRelayListEvent(newer);
+    expect(parsedNewer?.relays).toEqual(['wss://inbox.nostr.wine', 'wss://auth.nostr1.com']);
+
+    const selected = selectLatestDmRelayList([older, forged, differentAuthor, newer], pk);
+    expect(selected).not.toBeNull();
+    expect(selected?.eventId).toBe(newer.id);
+    expect(selected?.relays).toEqual(['wss://inbox.nostr.wine', 'wss://auth.nostr1.com']);
+
+    // Respects a newer intentionally empty kind: 10050 rather than falling back to an older list
+    const cleared = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.DM_RELAY_LIST,
+        created_at: 1_700_000_300,
+        tags: [],
+        content: '',
+      },
+      sk,
+    );
+    const selectedCleared = selectLatestDmRelayList([older, newer, cleared], pk);
+    expect(selectedCleared?.eventId).toBe(cleared.id);
+    expect(selectedCleared?.relays).toEqual([]);
+
+    // Enforces MAX_DM_RELAYS_PER_USER cap
+    const manyTags = Array.from({ length: MAX_DM_RELAYS_PER_USER + 10 }, (_, idx) => [
+      'relay',
+      `wss://relay-${idx}.example.com`,
+    ]);
+    const capped = finalizeEvent(
+      {
+        kind: NOSTR_KINDS.DM_RELAY_LIST,
+        created_at: 1_700_000_400,
+        tags: manyTags,
+        content: '',
+      },
+      sk,
+    );
+    expect(parseDmRelayListEvent(capped)?.relays).toHaveLength(MAX_DM_RELAYS_PER_USER);
   });
 });
 

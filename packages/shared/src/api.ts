@@ -23,6 +23,7 @@ export interface AppConfigResponse {
   defaultEcashMints: string[];
   explorerUrl: string;
   profileRelays: string[];
+  dmDiscoveryRelays?: string[];
   categories: MarketplaceCategory[];
   devMode: boolean;
   requireNip70?: boolean;

@@ -3,6 +3,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
 import {
   buildListingTemplate,
   buildOrderReceiptTemplate,
+  buildOrderStatusNotification,
   buildOrderStepRumorTemplate,
   buildReviewTemplate,
   computeListingReputation,
@@ -12,6 +13,7 @@ import {
   encodeScashToken,
   filterAndSortListings,
   formatAddressBech32m,
+  isOrderStatusUpdateStep,
   isReviewVerified,
   listingAddressTag,
   parseListingEvent,
@@ -982,5 +984,282 @@ describe('Mutual Receipt Reputation & Listing Search/Filter/Sort', () => {
     ]);
     // Verify list2Addr matches l2
     expect(l2.addressTag).toBe(list2Addr);
+  });
+});
+
+describe('Order Status NIP-17 DM Notification Builder', () => {
+  const merchantSk = generateSecretKey();
+  const merchantPk = getPublicKey(merchantSk);
+  const buyerSk = generateSecretKey();
+  const buyerPk = getPublicKey(buyerSk);
+  const listingAddr = listingAddressTag(merchantPk, 'brass-scruple-weights');
+  const freshOrderAddr = formatAddressBech32m('mainnet', 1, '44'.repeat(32))!;
+  const l1Txid = 'c'.repeat(64);
+  const bearerToken = encodeScashToken({
+    fedId: 'de'.repeat(32),
+    gatewayUrl: 'https://scruple.grownostr.org',
+    memo: 'ord-notify-1',
+    notes: [
+      {
+        treeId: 0,
+        leafIndex: 3,
+        amount: 250_000_000n,
+        secret: new Uint8Array(32).fill(0x2a),
+      },
+    ],
+  });
+
+  const baseOrder = reduceOrderTimeline(
+    [
+      {
+        id: 'step-create-1',
+        senderPubkey: buyerPk,
+        createdAt: 1_700_000_000,
+        payload: {
+          type: 'order_created',
+          orderId: 'ord-notify-1',
+          listingAddress: listingAddr,
+          listingSlug: 'brass-scruple-weights',
+          listingTitle: 'Brass Scruple Weights',
+          listingType: 'physical',
+          merchantPubkey: merchantPk,
+          quantity: 2,
+          unitPriceGrains: 120_000_000,
+          shippingGrains: 10_000_000,
+          totalGrains: 250_000_000,
+          rail: 'xsl-ecash',
+          shippingAddress: {
+            recipientName: 'Ada Lovelace',
+            line1: '10 Analytical Engine Way',
+            city: 'London',
+            postalCode: 'SW1A 1AA',
+            country: 'GB',
+            phone: '+44-555-0199',
+          },
+        },
+      },
+    ],
+    merchantPk,
+  )!;
+
+  it('routes every status transition to the appropriate party and preserves strict privacy invariants', () => {
+    const ORIGIN = 'https://marketplace.scruple.money';
+
+    // 1. order_created (buyer -> merchant), must NOT leak shipping address PII or phone
+    const createdNotif = buildOrderStatusNotification({
+      payload: {
+        type: 'order_created',
+        orderId: 'ord-notify-1',
+        listingAddress: listingAddr,
+        listingSlug: 'brass-scruple-weights',
+        listingTitle: 'Brass Scruple Weights',
+        listingType: 'physical',
+        merchantPubkey: merchantPk,
+        quantity: 2,
+        unitPriceGrains: 120_000_000,
+        shippingGrains: 10_000_000,
+        totalGrains: 250_000_000,
+        rail: 'xsl-ecash',
+        shippingAddress: {
+          recipientName: 'Ada Lovelace',
+          line1: '10 Analytical Engine Way',
+          city: 'London',
+          postalCode: 'SW1A 1AA',
+          country: 'GB',
+          phone: '+44-555-0199',
+        },
+      },
+      senderPubkey: buyerPk,
+      publicOrigin: ORIGIN,
+    });
+    expect(createdNotif).not.toBeNull();
+    expect(createdNotif?.recipientPubkey).toBe(merchantPk);
+    expect(createdNotif?.recipientRole).toBe('merchant');
+    expect(createdNotif?.status).toBe('requested');
+    expect(createdNotif?.content).toContain('New Order Requested');
+    expect(createdNotif?.content).toContain('Brass Scruple Weights (Qty 2)');
+    expect(createdNotif?.content).toContain('2.5 XSL');
+    expect(createdNotif?.content).toContain(`${ORIGIN}/orders/ord-notify-1`);
+    expect(createdNotif?.content).not.toContain('Analytical Engine Way');
+    expect(createdNotif?.content).not.toContain('+44-555-0199');
+
+    // 2. order_accepted (merchant -> buyer), must NOT expose fresh per-order L1 address
+    const acceptedNotif = buildOrderStatusNotification({
+      payload: {
+        type: 'order_accepted',
+        orderId: 'ord-notify-1',
+        rail: 'xsl-l1',
+        paymentAddress: freshOrderAddr,
+        estimatedFulfillment: 'Ships in 24h',
+      },
+      senderPubkey: merchantPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(acceptedNotif?.recipientPubkey).toBe(buyerPk);
+    expect(acceptedNotif?.recipientRole).toBe('buyer');
+    expect(acceptedNotif?.status).toBe('accepted');
+    expect(acceptedNotif?.content).toContain('Order Accepted');
+    expect(acceptedNotif?.content).toContain('On-Chain XSL');
+    expect(acceptedNotif?.content).toContain('Ships in 24h');
+    expect(acceptedNotif?.content).not.toContain(freshOrderAddr);
+
+    // 3. order_declined (merchant -> buyer)
+    const declinedNotif = buildOrderStatusNotification({
+      payload: {
+        type: 'order_declined',
+        orderId: 'ord-notify-1',
+        reason: 'Out of stock until Friday',
+      },
+      senderPubkey: merchantPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(declinedNotif?.recipientPubkey).toBe(buyerPk);
+    expect(declinedNotif?.status).toBe('declined');
+    expect(declinedNotif?.content).toContain('Out of stock until Friday');
+
+    // 4a. payment_sent (eCash, buyer -> merchant): MUST NEVER leak bearer scashA... token!
+    const paidEcashNotif = buildOrderStatusNotification({
+      payload: {
+        type: 'payment_sent',
+        orderId: 'ord-notify-1',
+        rail: 'xsl-ecash',
+        amountGrains: 250_000_000,
+        ecashToken: bearerToken,
+      },
+      senderPubkey: buyerPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(paidEcashNotif?.recipientPubkey).toBe(merchantPk);
+    expect(paidEcashNotif?.status).toBe('payment_sent');
+    expect(paidEcashNotif?.content).toContain('Payment Sent');
+    expect(paidEcashNotif?.content).toContain('2.5 XSL');
+    expect(paidEcashNotif?.content).not.toContain('scashA');
+    expect(paidEcashNotif?.content).not.toContain(bearerToken);
+
+    // 4b. payment_sent (L1, buyer -> merchant): MUST NOT leak raw txid
+    const paidL1Notif = buildOrderStatusNotification({
+      payload: {
+        type: 'payment_sent',
+        orderId: 'ord-notify-1',
+        rail: 'xsl-l1',
+        amountGrains: 250_000_000,
+        txid: l1Txid,
+      },
+      senderPubkey: buyerPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(paidL1Notif?.recipientPubkey).toBe(merchantPk);
+    expect(paidL1Notif?.content).toContain('On-Chain XSL');
+    expect(paidL1Notif?.content).not.toContain(l1Txid);
+
+    // 5. payment_confirmed (merchant -> buyer)
+    const confirmedNotif = buildOrderStatusNotification({
+      payload: {
+        type: 'payment_confirmed',
+        orderId: 'ord-notify-1',
+        rail: 'xsl-ecash',
+        note: 'Claimed, packing now',
+      },
+      senderPubkey: merchantPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(confirmedNotif?.recipientPubkey).toBe(buyerPk);
+    expect(confirmedNotif?.status).toBe('payment_confirmed');
+    expect(confirmedNotif?.content).toContain('Payment Confirmed');
+    expect(confirmedNotif?.content).toContain('Claimed, packing now');
+
+    // 6. order_fulfilled (merchant -> buyer): includes carrier/tracking, hides private deliveryUrl/notes
+    const fulfilledNotif = buildOrderStatusNotification({
+      payload: {
+        type: 'order_fulfilled',
+        orderId: 'ord-notify-1',
+        carrier: 'DHL Express',
+        trackingNumber: '1Z999AA10123456784',
+        deliveryUrl: 'https://secret.example/download-token-xyz',
+        deliveryNotes: 'Private passcode 9999',
+      },
+      senderPubkey: merchantPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(fulfilledNotif?.recipientPubkey).toBe(buyerPk);
+    expect(fulfilledNotif?.status).toBe('fulfilled');
+    expect(fulfilledNotif?.content).toContain('DHL Express');
+    expect(fulfilledNotif?.content).toContain('1Z999AA10123456784');
+    expect(fulfilledNotif?.content).not.toContain('download-token-xyz');
+    expect(fulfilledNotif?.content).not.toContain('passcode 9999');
+
+    // 7. order_completed (buyer -> merchant)
+    const completedNotif = buildOrderStatusNotification({
+      payload: {
+        type: 'order_completed',
+        orderId: 'ord-notify-1',
+        note: 'Arrived intact!',
+      },
+      senderPubkey: buyerPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(completedNotif?.recipientPubkey).toBe(merchantPk);
+    expect(completedNotif?.status).toBe('completed');
+    expect(completedNotif?.content).toContain('Order Completed');
+    expect(completedNotif?.content).toContain('Arrived intact!');
+
+    // 8a. order_cancelled by buyer -> notifies merchant
+    const cancelledByBuyer = buildOrderStatusNotification({
+      payload: {
+        type: 'order_cancelled',
+        orderId: 'ord-notify-1',
+        reason: 'Changed mind',
+      },
+      senderPubkey: buyerPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(cancelledByBuyer?.recipientPubkey).toBe(merchantPk);
+    expect(cancelledByBuyer?.recipientRole).toBe('merchant');
+    expect(cancelledByBuyer?.content).toContain('Cancelled by: Buyer');
+
+    // 8b. order_cancelled by merchant -> notifies buyer
+    const cancelledByMerchant = buildOrderStatusNotification({
+      payload: {
+        type: 'order_cancelled',
+        orderId: 'ord-notify-1',
+        reason: 'Unable to fulfill',
+      },
+      senderPubkey: merchantPk,
+      order: baseOrder,
+      publicOrigin: ORIGIN,
+    });
+    expect(cancelledByMerchant?.recipientPubkey).toBe(buyerPk);
+    expect(cancelledByMerchant?.recipientRole).toBe('buyer');
+    expect(cancelledByMerchant?.content).toContain('Cancelled by: Seller');
+
+    // 9. order_note is NOT a status change -> returns null
+    expect(isOrderStatusUpdateStep({ type: 'order_note' })).toBe(false);
+    expect(
+      buildOrderStatusNotification({
+        payload: { type: 'order_note', orderId: 'ord-notify-1', text: 'Quick question' },
+        senderPubkey: buyerPk,
+        order: baseOrder,
+      }),
+    ).toBeNull();
+
+    // 10. Self-addressed updates return null
+    expect(
+      buildOrderStatusNotification({
+        payload: {
+          type: 'order_declined',
+          orderId: 'ord-notify-1',
+        },
+        senderPubkey: buyerPk,
+        fallbackCounterpartyPubkey: buyerPk,
+      }),
+    ).toBeNull();
   });
 });

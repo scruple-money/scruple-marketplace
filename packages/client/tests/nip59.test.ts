@@ -58,6 +58,25 @@ describe('NIP-59 / NIP-17 wrap & unwrap engine (DMs + private order steps)', () 
       expect(buyerSelf.message.peerPubkey).toBe(merchantPk);
       expect(buyerSelf.message.outgoing).toBe(true);
     }
+
+    // Recipient-only wrap (includeSelfCopy: false, protect: false) for external NIP-17 DM notifications
+    const recipientOnly = await createDmWraps(
+      buyer,
+      buyerPk,
+      merchantPk,
+      'Order status update',
+      1_700_000_200,
+      { protect: false, includeSelfCopy: false },
+    );
+    expect(recipientOnly.selfWrap).toBeNull();
+    expect(recipientOnly.wraps).toHaveLength(1);
+    expect(recipientOnly.recipientWrap.tags).toEqual([['p', merchantPk]]);
+    const unwrappedNotif = await unwrapGiftWrap(merchant, recipientOnly.recipientWrap, merchantPk);
+    expect(unwrappedNotif.kind).toBe('dm');
+    if (unwrappedNotif.kind === 'dm') {
+      expect(unwrappedNotif.message.content).toBe('Order status update');
+      expect(unwrappedNotif.message.senderPubkey).toBe(buyerPk);
+    }
   });
 
   it('wraps and unwraps structured order steps (kind: 1420) and reduces cleanly into DerivedOrder', async () => {

@@ -21,6 +21,7 @@ import {
   type RelayModuleConfig,
 } from '@scruple-marketplace/relay';
 import {
+  DEFAULT_DM_DISCOVERY_RELAYS,
   DEFAULT_MAINNET_ECASH_MINTS,
   DEFAULT_MODERATION_POLICY,
   DEFAULT_PROFILE_RELAYS,
@@ -705,6 +706,12 @@ export async function createMarketplaceServer(
   const profileRelays =
     envProfileRelays.length > 0 ? envProfileRelays : [...DEFAULT_PROFILE_RELAYS];
 
+  const envDmDiscoveryRelays = parseCommaList(env.DM_DISCOVERY_RELAYS);
+  const dmDiscoveryRelays =
+    envDmDiscoveryRelays.length > 0
+      ? envDmDiscoveryRelays
+      : [...DEFAULT_DM_DISCOVERY_RELAYS];
+
   const devMode =
     parseBooleanFlag(env.MARKETPLACE_DEV_MODE) ?? nodeEnv !== 'production';
 
@@ -742,6 +749,7 @@ export async function createMarketplaceServer(
     defaultEcashMints,
     explorerUrl: chainVerifier.explorerUrl,
     profileRelays,
+    dmDiscoveryRelays,
     categories: [...MARKETPLACE_CATEGORIES],
     devMode,
     requireNip70,

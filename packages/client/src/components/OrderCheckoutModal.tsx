@@ -48,7 +48,7 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
   onOrderCreated,
 }) => {
   const { signer, pubkey, supportsNip44, authModalOpen, openAuthModal } = useAuth();
-  const { sendOrderStep, getStall } = useMarketplace();
+  const { sendOrderStep, prefetchDmRelays, getStall } = useMarketplace();
   const merchantProfile = useProfile(listing?.pubkey ?? null);
 
   const [quantity, setQuantity] = useState(1);
@@ -96,6 +96,14 @@ export const OrderCheckoutModal: React.FC<OrderCheckoutModalProps> = ({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [open, authModalOpen, submitting]);
+
+  // Prefetch merchant's NIP-17 DM relays while buyer fills out checkout
+  useEffect(() => {
+    if (!open || !listing || !pubkey || !signer || !supportsNip44) return;
+    if (pubkey === listing.pubkey) return;
+    if (listing.status !== 'active' || (listing.stock !== null && listing.stock <= 0)) return;
+    prefetchDmRelays?.([listing.pubkey]);
+  }, [open, listing, pubkey, signer, supportsNip44, prefetchDmRelays]);
 
   const stall = useMemo(
     () => (listing ? getStall(listing.pubkey, listing.stallId ?? undefined) : null),

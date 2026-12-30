@@ -7,6 +7,7 @@ import { finalizeEvent, generateSecretKey, getPublicKey } from 'nostr-tools';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import WebSocket from 'ws';
 import {
+  DEFAULT_DM_DISCOVERY_RELAYS,
   DEFAULT_MAINNET_ECASH_MINTS,
   DUST_FLOOR_GRAINS_NUMBER,
   GRAINS_PER_XSL_NUMBER,
@@ -467,6 +468,7 @@ describe('createMarketplaceServer full HTTP + Relay + Blossom + SPA integration'
     expect(cfg.blossomUrl).toBe('/media');
     expect(cfg.scrupleNetwork).toBe('mainnet');
     expect(cfg.defaultEcashMints).toEqual([...DEFAULT_MAINNET_ECASH_MINTS]);
+    expect(cfg.dmDiscoveryRelays).toEqual([...DEFAULT_DM_DISCOVERY_RELAYS]);
     expect(cfg.categories.length).toBe(30);
     expect(cfg.categories.length).toBe(MARKETPLACE_CATEGORIES.length);
     expect(cfg.devMode).toBe(true);
